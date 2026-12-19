@@ -19,13 +19,10 @@ from collections import Counter
 import urllib.request
 import urllib.error
 from datetime import date
-
 import certifi
-
 from theme import (BG, SURFACE, TEXT, TEXT_2, TEXT_MUTED, LINE, ACCENT, ON_ACCENT,
                    STATUS_COLORS, STATUS_SHORT, TYPE_COLORS,
                    text_label, paint_bg, hairline_below, status_dot, frise_block)
-
 from kivy.app import App
 from kivy.lang import Builder
 from kivy.clock import mainthread, Clock
@@ -39,368 +36,23 @@ from kivy.graphics import Color, Rectangle, RoundedRectangle
 from kivy.metrics import dp
 from kivy.core.window import Window
 
+
+# ---------------------------------------------------------------------------
+# Variables
+# ---------------------------------------------------------------------------
+
+
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_FILE = os.path.join(APP_DIR, "cave.json")
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
-def _new_temp_photo_path(suffix):
-    """Chemin d'un fichier temporaire pour une photo d'etiquette. v1 : origine."""
-    return os.path.join(APP_DIR, f"temp_label_{suffix}_{int(time.time()*1000)}.jpg")
 PHOTOS_DIR = os.path.join(APP_DIR, "photos")
 os.makedirs(PHOTOS_DIR, exist_ok=True)
-
 SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
-
-# ---------------------------------------------------------------------------
-# Persistence
-# ---------------------------------------------------------------------------
-
-def load_bottles():
-    """Lit la liste des bouteilles depuis cave.json. v1 : origine."""
-    if os.path.exists(DATA_FILE):
-        try:
-            with open(DATA_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return []
-    return []
-
-
-def save_bottles(bottles):
-    """Ecrit la liste des bouteilles dans cave.json. v1 : origine."""
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(bottles, f, ensure_ascii=False, indent=2)
-
-
-def load_settings():
-    """Lit les reglages (cle API) depuis settings.json. v1 : origine."""
-    if os.path.exists(SETTINGS_FILE):
-        try:
-            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return {}
-    return {}
-
-
-def save_settings(settings):
-    """Ecrit les reglages dans settings.json. v1 : origine."""
-    with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-        json.dump(settings, f, ensure_ascii=False, indent=2)
-
-
-# ---------------------------------------------------------------------------
-# Drinking window logic
-# ---------------------------------------------------------------------------
-
-def compute_status(bottle):
-    """Statut de garde (now/wait/late/unknown) et son libelle, selon millesime et garde. v1 : origine."""
-    try:
-        millesime = int(bottle.get("millesime", ""))
-    except (ValueError, TypeError):
-        return "unknown", "Millésime inconnu"
-
-    garde_min = bottle.get("garde_min", "")
-    garde_max = bottle.get("garde_max", "")
-    try:
-        garde_min = int(garde_min) if garde_min not in (None, "") else None
-    except (ValueError, TypeError):
-        garde_min = None
-    try:
-        garde_max = int(garde_max) if garde_max not in (None, "") else None
-    except (ValueError, TypeError):
-        garde_max = None
-
-    if garde_min is None and garde_max is None:
-        return "unknown", "Fenêtre inconnue"
-
-    age = date.today().year - millesime
-    debut = garde_min if garde_min is not None else 0
-    fin = garde_max if garde_max is not None else debut + 5
-
-    if age < debut:
-        restant = debut - age
-        return "wait", ("Presque prêt" if restant <= 1 else f"À garder encore {restant} ans")
-    if age > fin:
-        depuis = age - fin
-        return "late", f"Passé son pic depuis {depuis} an{'s' if depuis > 1 else ''}"
-    return "now", "À boire maintenant"
-
-
 STATUS_ORDER = {"now": 0, "wait": 1, "late": 2, "unknown": 3}
-
-
-def compute_window(bottle):
-    """Fenetre de garde en annees absolues : (millesime, debut, fin, annee_en_cours).
-    None si millesime ou garde inconnus. Meme logique que compute_status.
-    v2 : creation (frise de garde)."""
-    try:
-        millesime = int(bottle.get("millesime", ""))
-    except (ValueError, TypeError):
-        return None
-    vals = []
-    for key in ("garde_min", "garde_max"):
-        try:
-            raw = bottle.get(key, "")
-            vals.append(int(raw) if raw not in (None, "") else None)
-        except (ValueError, TypeError):
-            vals.append(None)
-    if vals[0] is None and vals[1] is None:
-        return None
-    debut = vals[0] if vals[0] is not None else 0
-    fin = vals[1] if vals[1] is not None else debut + 5
-    return (millesime, millesime + debut, millesime + fin, date.today().year)
-
-
-def fmt_money(value):
-    """'32' -> '32 €'. v2 : creation."""
-    return f"{value} €"
-
-
-def compute_benefice(bottle):
-    """Plus-value = prix estime - prix paye, ou None si inconnu. v1 : origine."""
-    try:
-        paye = float(bottle.get("prix_paye") or "")
-        estime = float(bottle.get("prix_estime") or "")
-    except (ValueError, TypeError):
-        return None
-    return round(estime - paye, 2)
-
 TYPE_OPTIONS = ["Rouge", "Blanc", "Rose", "Petillant", "Autre"]
 # Libelles affiches (les cles de donnees restent inchangees)
 TYPE_DISPLAY = {"Rose": "Rosé", "Petillant": "Pétillant"}
 TYPE_KEY = {v: k for k, v in TYPE_DISPLAY.items()}  # libelle -> cle de donnees
-
-
-
-def compute_type_breakdown(bottles):
-    """Repartition des bouteilles par type : (type, nombre, pourcentage). v1 : origine."""
-    counts = {}
-    for b in bottles:
-        t = b.get("type") or "Autre"
-        counts[t] = counts.get(t, 0) + 1
-    total = sum(counts.values()) or 1
-    return [(t, counts[t], round(100 * counts[t] / total)) for t in
-            sorted(counts, key=lambda k: -counts[k])]
-
-
-def compute_top_terms(bottles, field, top_n=3):
-    """Termes les plus frequents d'un champ (ex. cepage). v1 : origine."""
-    counter = Counter()
-    for b in bottles:
-        raw = (b.get(field) or "").strip()
-        if not raw:
-            continue
-        if field == "cepage":
-            parts = [p.strip() for p in raw.replace("/", ",").split(",") if p.strip()]
-        else:
-            parts = [raw]
-        for p in parts:
-            counter[p] += 1
-    return counter.most_common(top_n)
-
-
-def matches_search(bottle, query):
-    """Vrai si la bouteille correspond a la recherche (nom, appellation, cepage, region). v1 : origine."""
-    if not query:
-        return True
-    q = query.lower().strip()
-    haystack = " ".join([
-        bottle.get("nom", ""), bottle.get("appellation", ""),
-        bottle.get("cepage", ""), bottle.get("region", ""),
-    ]).lower()
-    return q in haystack
-
-
-def sort_bottles(bottles, mode):
-    """Trie les bouteilles selon le mode : Statut, Nom, Prix, Millesime. v1 : origine."""
-    if mode == "Nom":
-        return sorted(bottles, key=lambda b: (b.get("nom") or "").lower())
-    if mode == "Prix":
-        def price_key(b):
-            try:
-                return -float(b.get("prix_paye") or b.get("prix_estime") or 0)
-            except ValueError:
-                return 0
-        return sorted(bottles, key=price_key)
-    if mode in ("Millesime", "Millésime"):
-        def year_key(b):
-            try:
-                return -int(b.get("millesime"))
-            except (ValueError, TypeError):
-                return 0
-        return sorted(bottles, key=year_key)
-    return sorted(bottles, key=lambda b: STATUS_ORDER[compute_status(b)[0]])
-
-
-# ---------------------------------------------------------------------------
-# Android camera / gallery capture (falls back gracefully off-device)
-# ---------------------------------------------------------------------------
-
-def open_camera(temp_path, on_captured, on_error):
-    """Opens the native camera app and saves the photo to temp_path.
-    Uses MediaStore insertion so no FileProvider/manifest changes are needed
-    (works on Android 10+)."""
-    try:
-        from jnius import autoclass
-        from android import activity, mActivity  # noqa
-
-        Intent = autoclass('android.content.Intent')
-        MediaStore = autoclass('android.provider.MediaStore')
-        MediaStoreImagesMedia = autoclass('android.provider.MediaStore$Images$Media')
-        ContentValues = autoclass('android.content.ContentValues')
-        REQUEST_CODE = 4321
-
-        resolver = mActivity.getContentResolver()
-        values = ContentValues()
-        values.put("_display_name", f"macave_{int(time.time())}.jpg")
-        values.put("mime_type", "image/jpeg")
-        uri = resolver.insert(MediaStoreImagesMedia.EXTERNAL_CONTENT_URI, values)
-        if uri is None:
-            on_error("Impossible de préparer le stockage pour la photo.")
-            return
-
-        def on_activity_result(request_code, result_code, intent):
-            if request_code != REQUEST_CODE:
-                return
-            try:
-                activity.unbind(on_activity_result=on_activity_result)
-                _save_uri_to_file(uri, temp_path)
-                on_picked_mainthread(temp_path)
-            except Exception as e:
-                on_error_mainthread(f"Erreur lecture photo : {e}")
-
-        @mainthread
-        def on_picked_mainthread(path):
-            on_captured(path)
-
-        @mainthread
-        def on_error_mainthread(msg):
-            on_error(msg)
-
-        activity.bind(on_activity_result=on_activity_result)
-        from jnius import cast
-        intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
-        intent.putExtra(MediaStore.EXTRA_OUTPUT, cast('android.os.Parcelable', uri))
-        mActivity.startActivityForResult(intent, REQUEST_CODE)
-    except Exception as e:
-        on_error(f"Appareil photo indisponible sur cet appareil ({e}).")
-
-
-def pick_image_from_gallery(temp_path, on_picked, on_error):
-    """Ouvre la galerie Android et copie l'image choisie vers temp_path. v1 : origine."""
-    try:
-        from jnius import autoclass
-        from android import activity, mActivity  # noqa
-
-        Intent = autoclass('android.content.Intent')
-        REQUEST_CODE = 1234
-
-        def on_activity_result(request_code, result_code, intent):
-            if request_code != REQUEST_CODE:
-                return
-            try:
-                if intent is None:
-                    on_error_mainthread("Aucune image sélectionnée")
-                    return
-                uri = intent.getData()
-                if uri is None:
-                    on_error_mainthread("Aucune image sélectionnée")
-                    return
-                _save_uri_to_file(uri, temp_path)
-                activity.unbind(on_activity_result=on_activity_result)
-                on_picked_mainthread(temp_path)
-            except Exception as e:
-                on_error_mainthread(f"Erreur lecture image : {e}")
-
-        @mainthread
-        def on_picked_mainthread(path):
-            on_picked(path)
-
-        @mainthread
-        def on_error_mainthread(msg):
-            on_error(msg)
-
-        activity.bind(on_activity_result=on_activity_result)
-        intent = Intent(Intent.ACTION_GET_CONTENT)
-        intent.setType("image/*")
-        mActivity.startActivityForResult(intent, REQUEST_CODE)
-    except Exception as e:
-        on_error(f"Sélection d'image indisponible sur cet appareil ({e}).")
-
-
-def _save_uri_to_file(uri, dest_path):
-    """Copie le contenu d'une URI Android vers un fichier local. v1 : origine."""
-    from jnius import autoclass
-    from android import mActivity
-
-    BitmapFactory = autoclass('android.graphics.BitmapFactory')
-    CompressFormat = autoclass('android.graphics.Bitmap$CompressFormat')
-    FileOutputStream = autoclass('java.io.FileOutputStream')
-    Bitmap = autoclass('android.graphics.Bitmap')
-    Matrix = autoclass('android.graphics.Matrix')
-    ExifInterface = autoclass('android.media.ExifInterface')
-
-    resolver = mActivity.getContentResolver()
-
-    input_stream = resolver.openInputStream(uri)
-    bitmap = BitmapFactory.decodeStream(input_stream)
-    input_stream.close()
-
-    orientation = ExifInterface.ORIENTATION_NORMAL
-    try:
-        exif_stream = resolver.openInputStream(uri)
-        exif = ExifInterface(exif_stream)
-        orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-        exif_stream.close()
-    except Exception:
-        pass
-
-    ROTATE_90 = 6
-    ROTATE_180 = 3
-    ROTATE_270 = 8
-    angle = {ROTATE_90: 90, ROTATE_180: 180, ROTATE_270: 270}.get(orientation)
-    if angle:
-        matrix = Matrix()
-        matrix.postRotate(angle)
-        bitmap = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, True)
-
-    out = FileOutputStream(dest_path)
-    bitmap.compress(CompressFormat.JPEG, 85, out)
-    out.close()
-
-
-def share_bottle(bottle):
-    """Partage le texte d'une bouteille via la feuille de partage Android. v1 : origine."""
-    try:
-        from jnius import autoclass
-        from android import mActivity
-
-        Intent = autoclass('android.content.Intent')
-        status, status_label = compute_status(bottle)
-        lines = [
-            f'{bottle.get("nom","?")} {bottle.get("millesime","")}'.strip(),
-            bottle.get("appellation", ""),
-            bottle.get("cepage", ""),
-            status_label,
-        ]
-        if bottle.get("note_ia"):
-            lines.append("")
-            lines.append(bottle["note_ia"])
-        text = "\n".join(l for l in lines if l)
-
-        intent = Intent(Intent.ACTION_SEND)
-        intent.setType("text/plain")
-        intent.putExtra(Intent.EXTRA_TEXT, text)
-        chooser = Intent.createChooser(intent, "Partager cette bouteille")
-        mActivity.startActivity(chooser)
-    except Exception as e:
-        print(f"Partage indisponible: {e}")
-
-
-# ---------------------------------------------------------------------------
-# Gemini API (free tier) - stdlib only, with proper SSL cert bundle
-# ---------------------------------------------------------------------------
-
 PROMPT = """Tu es un sommelier expert. Analyse cette ou ces photos d'étiquette de vin (recto, et verso si fourni) et réponds UNIQUEMENT avec un objet JSON valide, sans texte avant ni après, sans balises markdown, avec exactement ces clés :
 {
   "nom": "nom du domaine/château/producteur",
@@ -414,100 +66,6 @@ PROMPT = """Tu es un sommelier expert. Analyse cette ou ces photos d'étiquette 
   "note_ia": "une ou deux phrases sur le style du vin et la raison de cette fenêtre de garde"
 }
 Utilise le verso s'il est fourni pour affiner le cépage exact et toute info complémentaire. Fais ta meilleure estimation d'expert plutôt que de laisser un champ vide, sauf pour le nom et le millésime où l'exactitude prime."""
-
-
-def test_api_key(api_key, on_success, on_error):
-    """Teste la cle API Gemini en arriere-plan (callbacks succes/erreur). v1 : origine."""
-    def worker():
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
-            req = urllib.request.Request(url, method="GET")
-            with urllib.request.urlopen(req, timeout=20, context=SSL_CONTEXT) as resp:
-                json.loads(resp.read().decode("utf-8"))
-            on_success_mainthread()
-        except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", errors="ignore")
-            on_error_mainthread(f"Clé refusée ({e.code}) : {body[:150]}")
-        except Exception as e:
-            on_error_mainthread(f"Échec de connexion : {e}")
-
-    @mainthread
-    def on_success_mainthread():
-        on_success()
-
-    @mainthread
-    def on_error_mainthread(msg):
-        on_error(msg)
-
-    threading.Thread(target=worker, daemon=True).start()
-
-
-def analyze_label(image_paths, api_key, on_success, on_error):
-    """Envoie les photos d'etiquette a Gemini et renvoie les champs du vin. v1 : origine."""
-    def worker():
-        try:
-            parts = [{"text": PROMPT}]
-            for path in image_paths:
-                if not path or not os.path.exists(path):
-                    continue
-                with open(path, "rb") as f:
-                    b64 = base64.b64encode(f.read()).decode("ascii")
-                parts.append({"inline_data": {"mime_type": "image/jpeg", "data": b64}})
-
-            if len(parts) == 1:
-                on_error_mainthread("Aucune photo valide à analyser.")
-                return
-
-            payload = {
-                "contents": [{"parts": parts}],
-                "generationConfig": {"temperature": 0.2},
-            }
-            url = (
-                "https://generativelanguage.googleapis.com/v1beta/models/"
-                f"gemini-3.6-flash:generateContent?key={api_key}"
-            )
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=60, context=SSL_CONTEXT) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-
-            candidates = data.get("candidates", [])
-            if not candidates:
-                on_error_mainthread("Réponse vide de l'API (photo peu lisible ?).")
-                return
-            text_block = candidates[0]["content"]["parts"][0]["text"]
-            clean = text_block.strip().replace("```json", "").replace("```", "").strip()
-            parsed = json.loads(clean)
-            on_success_mainthread(parsed)
-        except urllib.error.HTTPError as e:
-            body = e.read().decode("utf-8", errors="ignore")
-            on_error_mainthread(f"Erreur API ({e.code}) : {body[:200]}")
-        except Exception as e:
-            on_error_mainthread(f"Échec de l'analyse : {e}")
-
-    @mainthread
-    def on_success_mainthread(parsed):
-        on_success(parsed)
-
-    @mainthread
-    def on_error_mainthread(msg):
-        on_error(msg)
-
-    threading.Thread(target=worker, daemon=True).start()
-
-
-# ---------------------------------------------------------------------------
-# UI
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# UI
-# ---------------------------------------------------------------------------
-
 KV = """
 #:import dp kivy.metrics.dp
 #:set C_BG 0.953, 0.941, 0.922, 1
@@ -783,6 +341,466 @@ KV = """
 """
 
 
+# ---------------------------------------------------------------------------
+# Fonctions
+# ---------------------------------------------------------------------------
+
+
+def _new_temp_photo_path(suffix):
+    """Chemin d'un fichier temporaire pour une photo d'etiquette. v1 : origine."""
+    return os.path.join(APP_DIR, f"temp_label_{suffix}_{int(time.time()*1000)}.jpg")
+
+
+def load_bottles():
+    """Lit la liste des bouteilles depuis cave.json. v1 : origine."""
+    if os.path.exists(DATA_FILE):
+        try:
+            with open(DATA_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return []
+    return []
+
+
+def save_bottles(bottles):
+    """Ecrit la liste des bouteilles dans cave.json. v1 : origine."""
+    with open(DATA_FILE, "w", encoding="utf-8") as f:
+        json.dump(bottles, f, ensure_ascii=False, indent=2)
+
+
+def load_settings():
+    """Lit les reglages (cle API) depuis settings.json. v1 : origine."""
+    if os.path.exists(SETTINGS_FILE):
+        try:
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+    return {}
+
+
+def save_settings(settings):
+    """Ecrit les reglages dans settings.json. v1 : origine."""
+    with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+        json.dump(settings, f, ensure_ascii=False, indent=2)
+
+
+def compute_status(bottle):
+    """Statut de garde (now/wait/late/unknown) et son libelle, selon millesime et garde. v1 : origine."""
+    try:
+        millesime = int(bottle.get("millesime", ""))
+    except (ValueError, TypeError):
+        return "unknown", "Millésime inconnu"
+
+    garde_min = bottle.get("garde_min", "")
+    garde_max = bottle.get("garde_max", "")
+    try:
+        garde_min = int(garde_min) if garde_min not in (None, "") else None
+    except (ValueError, TypeError):
+        garde_min = None
+    try:
+        garde_max = int(garde_max) if garde_max not in (None, "") else None
+    except (ValueError, TypeError):
+        garde_max = None
+
+    if garde_min is None and garde_max is None:
+        return "unknown", "Fenêtre inconnue"
+
+    age = date.today().year - millesime
+    debut = garde_min if garde_min is not None else 0
+    fin = garde_max if garde_max is not None else debut + 5
+
+    if age < debut:
+        restant = debut - age
+        return "wait", ("Presque prêt" if restant <= 1 else f"À garder encore {restant} ans")
+    if age > fin:
+        depuis = age - fin
+        return "late", f"Passé son pic depuis {depuis} an{'s' if depuis > 1 else ''}"
+    return "now", "À boire maintenant"
+
+
+def compute_window(bottle):
+    """Fenetre de garde en annees absolues : (millesime, debut, fin, annee_en_cours).
+    None si millesime ou garde inconnus. Meme logique que compute_status.
+    v2 : creation (frise de garde)."""
+    try:
+        millesime = int(bottle.get("millesime", ""))
+    except (ValueError, TypeError):
+        return None
+    vals = []
+    for key in ("garde_min", "garde_max"):
+        try:
+            raw = bottle.get(key, "")
+            vals.append(int(raw) if raw not in (None, "") else None)
+        except (ValueError, TypeError):
+            vals.append(None)
+    if vals[0] is None and vals[1] is None:
+        return None
+    debut = vals[0] if vals[0] is not None else 0
+    fin = vals[1] if vals[1] is not None else debut + 5
+    return (millesime, millesime + debut, millesime + fin, date.today().year)
+
+
+def fmt_money(value):
+    """'32' -> '32 €'. v2 : creation."""
+    return f"{value} €"
+
+
+def compute_benefice(bottle):
+    """Plus-value = prix estime - prix paye, ou None si inconnu. v1 : origine."""
+    try:
+        paye = float(bottle.get("prix_paye") or "")
+        estime = float(bottle.get("prix_estime") or "")
+    except (ValueError, TypeError):
+        return None
+    return round(estime - paye, 2)
+
+
+def compute_type_breakdown(bottles):
+    """Repartition des bouteilles par type : (type, nombre, pourcentage). v1 : origine."""
+    counts = {}
+    for b in bottles:
+        t = b.get("type") or "Autre"
+        counts[t] = counts.get(t, 0) + 1
+    total = sum(counts.values()) or 1
+    return [(t, counts[t], round(100 * counts[t] / total)) for t in
+            sorted(counts, key=lambda k: -counts[k])]
+
+
+def compute_top_terms(bottles, field, top_n=3):
+    """Termes les plus frequents d'un champ (ex. cepage). v1 : origine."""
+    counter = Counter()
+    for b in bottles:
+        raw = (b.get(field) or "").strip()
+        if not raw:
+            continue
+        if field == "cepage":
+            parts = [p.strip() for p in raw.replace("/", ",").split(",") if p.strip()]
+        else:
+            parts = [raw]
+        for p in parts:
+            counter[p] += 1
+    return counter.most_common(top_n)
+
+
+def matches_search(bottle, query):
+    """Vrai si la bouteille correspond a la recherche (nom, appellation, cepage, region). v1 : origine."""
+    if not query:
+        return True
+    q = query.lower().strip()
+    haystack = " ".join([
+        bottle.get("nom", ""), bottle.get("appellation", ""),
+        bottle.get("cepage", ""), bottle.get("region", ""),
+    ]).lower()
+    return q in haystack
+
+
+def sort_bottles(bottles, mode):
+    """Trie les bouteilles selon le mode : Statut, Nom, Prix, Millesime. v1 : origine."""
+    if mode == "Nom":
+        return sorted(bottles, key=lambda b: (b.get("nom") or "").lower())
+    if mode == "Prix":
+        def price_key(b):
+            try:
+                return -float(b.get("prix_paye") or b.get("prix_estime") or 0)
+            except ValueError:
+                return 0
+        return sorted(bottles, key=price_key)
+    if mode in ("Millesime", "Millésime"):
+        def year_key(b):
+            try:
+                return -int(b.get("millesime"))
+            except (ValueError, TypeError):
+                return 0
+        return sorted(bottles, key=year_key)
+    return sorted(bottles, key=lambda b: STATUS_ORDER[compute_status(b)[0]])
+
+
+def open_camera(temp_path, on_captured, on_error):
+    """Opens the native camera app and saves the photo to temp_path.
+    Uses MediaStore insertion so no FileProvider/manifest changes are needed
+    (works on Android 10+)."""
+    try:
+        from jnius import autoclass
+        from android import activity, mActivity  # noqa
+
+        Intent = autoclass('android.content.Intent')
+        MediaStore = autoclass('android.provider.MediaStore')
+        MediaStoreImagesMedia = autoclass('android.provider.MediaStore$Images$Media')
+        ContentValues = autoclass('android.content.ContentValues')
+        REQUEST_CODE = 4321
+
+        resolver = mActivity.getContentResolver()
+        values = ContentValues()
+        values.put("_display_name", f"macave_{int(time.time())}.jpg")
+        values.put("mime_type", "image/jpeg")
+        uri = resolver.insert(MediaStoreImagesMedia.EXTERNAL_CONTENT_URI, values)
+        if uri is None:
+            on_error("Impossible de préparer le stockage pour la photo.")
+            return
+
+        def on_activity_result(request_code, result_code, intent):
+            if request_code != REQUEST_CODE:
+                return
+            try:
+                activity.unbind(on_activity_result=on_activity_result)
+                _save_uri_to_file(uri, temp_path)
+                on_picked_mainthread(temp_path)
+            except Exception as e:
+                on_error_mainthread(f"Erreur lecture photo : {e}")
+
+        @mainthread
+        def on_picked_mainthread(path):
+            on_captured(path)
+
+        @mainthread
+        def on_error_mainthread(msg):
+            on_error(msg)
+
+        activity.bind(on_activity_result=on_activity_result)
+        from jnius import cast
+        intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+        intent.putExtra(MediaStore.EXTRA_OUTPUT, cast('android.os.Parcelable', uri))
+        mActivity.startActivityForResult(intent, REQUEST_CODE)
+    except Exception as e:
+        on_error(f"Appareil photo indisponible sur cet appareil ({e}).")
+
+
+def pick_image_from_gallery(temp_path, on_picked, on_error):
+    """Ouvre la galerie Android et copie l'image choisie vers temp_path. v1 : origine."""
+    try:
+        from jnius import autoclass
+        from android import activity, mActivity  # noqa
+
+        Intent = autoclass('android.content.Intent')
+        REQUEST_CODE = 1234
+
+        def on_activity_result(request_code, result_code, intent):
+            if request_code != REQUEST_CODE:
+                return
+            try:
+                if intent is None:
+                    on_error_mainthread("Aucune image sélectionnée")
+                    return
+                uri = intent.getData()
+                if uri is None:
+                    on_error_mainthread("Aucune image sélectionnée")
+                    return
+                _save_uri_to_file(uri, temp_path)
+                activity.unbind(on_activity_result=on_activity_result)
+                on_picked_mainthread(temp_path)
+            except Exception as e:
+                on_error_mainthread(f"Erreur lecture image : {e}")
+
+        @mainthread
+        def on_picked_mainthread(path):
+            on_picked(path)
+
+        @mainthread
+        def on_error_mainthread(msg):
+            on_error(msg)
+
+        activity.bind(on_activity_result=on_activity_result)
+        intent = Intent(Intent.ACTION_GET_CONTENT)
+        intent.setType("image/*")
+        mActivity.startActivityForResult(intent, REQUEST_CODE)
+    except Exception as e:
+        on_error(f"Sélection d'image indisponible sur cet appareil ({e}).")
+
+
+def _save_uri_to_file(uri, dest_path):
+    """Copie le contenu d'une URI Android vers un fichier local. v1 : origine."""
+    from jnius import autoclass
+    from android import mActivity
+
+    BitmapFactory = autoclass('android.graphics.BitmapFactory')
+    CompressFormat = autoclass('android.graphics.Bitmap$CompressFormat')
+    FileOutputStream = autoclass('java.io.FileOutputStream')
+    Bitmap = autoclass('android.graphics.Bitmap')
+    Matrix = autoclass('android.graphics.Matrix')
+    ExifInterface = autoclass('android.media.ExifInterface')
+
+    resolver = mActivity.getContentResolver()
+
+    input_stream = resolver.openInputStream(uri)
+    bitmap = BitmapFactory.decodeStream(input_stream)
+    input_stream.close()
+
+    orientation = ExifInterface.ORIENTATION_NORMAL
+    try:
+        exif_stream = resolver.openInputStream(uri)
+        exif = ExifInterface(exif_stream)
+        orientation = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        exif_stream.close()
+    except Exception:
+        pass
+
+    ROTATE_90 = 6
+    ROTATE_180 = 3
+    ROTATE_270 = 8
+    angle = {ROTATE_90: 90, ROTATE_180: 180, ROTATE_270: 270}.get(orientation)
+    if angle:
+        matrix = Matrix()
+        matrix.postRotate(angle)
+        bitmap = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, True)
+
+    out = FileOutputStream(dest_path)
+    bitmap.compress(CompressFormat.JPEG, 85, out)
+    out.close()
+
+
+def share_bottle(bottle):
+    """Partage le texte d'une bouteille via la feuille de partage Android. v1 : origine."""
+    try:
+        from jnius import autoclass
+        from android import mActivity
+
+        Intent = autoclass('android.content.Intent')
+        status, status_label = compute_status(bottle)
+        lines = [
+            f'{bottle.get("nom","?")} {bottle.get("millesime","")}'.strip(),
+            bottle.get("appellation", ""),
+            bottle.get("cepage", ""),
+            status_label,
+        ]
+        if bottle.get("note_ia"):
+            lines.append("")
+            lines.append(bottle["note_ia"])
+        text = "\n".join(l for l in lines if l)
+
+        intent = Intent(Intent.ACTION_SEND)
+        intent.setType("text/plain")
+        intent.putExtra(Intent.EXTRA_TEXT, text)
+        chooser = Intent.createChooser(intent, "Partager cette bouteille")
+        mActivity.startActivity(chooser)
+    except Exception as e:
+        print(f"Partage indisponible: {e}")
+
+
+def test_api_key(api_key, on_success, on_error):
+    """Teste la cle API Gemini en arriere-plan (callbacks succes/erreur). v1 : origine."""
+    def worker():
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+            req = urllib.request.Request(url, method="GET")
+            with urllib.request.urlopen(req, timeout=20, context=SSL_CONTEXT) as resp:
+                json.loads(resp.read().decode("utf-8"))
+            on_success_mainthread()
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", errors="ignore")
+            on_error_mainthread(f"Clé refusée ({e.code}) : {body[:150]}")
+        except Exception as e:
+            on_error_mainthread(f"Échec de connexion : {e}")
+
+    @mainthread
+    def on_success_mainthread():
+        on_success()
+
+    @mainthread
+    def on_error_mainthread(msg):
+        on_error(msg)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
+def analyze_label(image_paths, api_key, on_success, on_error):
+    """Envoie les photos d'etiquette a Gemini et renvoie les champs du vin. v1 : origine."""
+    def worker():
+        try:
+            parts = [{"text": PROMPT}]
+            for path in image_paths:
+                if not path or not os.path.exists(path):
+                    continue
+                with open(path, "rb") as f:
+                    b64 = base64.b64encode(f.read()).decode("ascii")
+                parts.append({"inline_data": {"mime_type": "image/jpeg", "data": b64}})
+
+            if len(parts) == 1:
+                on_error_mainthread("Aucune photo valide à analyser.")
+                return
+
+            payload = {
+                "contents": [{"parts": parts}],
+                "generationConfig": {"temperature": 0.2},
+            }
+            url = (
+                "https://generativelanguage.googleapis.com/v1beta/models/"
+                f"gemini-3.6-flash:generateContent?key={api_key}"
+            )
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=60, context=SSL_CONTEXT) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+
+            candidates = data.get("candidates", [])
+            if not candidates:
+                on_error_mainthread("Réponse vide de l'API (photo peu lisible ?).")
+                return
+            text_block = candidates[0]["content"]["parts"][0]["text"]
+            clean = text_block.strip().replace("```json", "").replace("```", "").strip()
+            parsed = json.loads(clean)
+            on_success_mainthread(parsed)
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", errors="ignore")
+            on_error_mainthread(f"Erreur API ({e.code}) : {body[:200]}")
+        except Exception as e:
+            on_error_mainthread(f"Échec de l'analyse : {e}")
+
+    @mainthread
+    def on_success_mainthread(parsed):
+        on_success(parsed)
+
+    @mainthread
+    def on_error_mainthread(msg):
+        on_error(msg)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
+def export_cave_text(bottles):
+    """Texte d'export de toute la cave (une bouteille par bloc). v1 : origine."""
+    lines = ["Ma Cave - export", ""]
+    for b in bottles:
+        status, status_label = compute_status(b)
+        lines.append(f'{b.get("nom","?")} {b.get("millesime","")} - {b.get("appellation","")}')
+        lines.append(f'  {b.get("cepage","")} | {status_label}')
+        if b.get("prix_paye") or b.get("prix_estime"):
+            lines.append(f'  Payé : {b.get("prix_paye","-")} € | Estimé : {b.get("prix_estime","-")} €')
+        lines.append("")
+    return "\n".join(lines)
+
+
+def share_text(title, text):
+    """Partage un texte via la feuille de partage Android. v1 : origine."""
+    try:
+        from jnius import autoclass
+        from android import mActivity
+        Intent = autoclass('android.content.Intent')
+        intent = Intent(Intent.ACTION_SEND)
+        intent.setType("text/plain")
+        intent.putExtra(Intent.EXTRA_TEXT, text)
+        chooser = Intent.createChooser(intent, title)
+        mActivity.startActivity(chooser)
+    except Exception as e:
+        print(f"Partage indisponible: {e}")
+
+
+def styled_popup(title, content, size_hint):
+    """Popup aux couleurs de l'app. v2 : creation."""
+    return Popup(title=title, content=content, size_hint=size_hint, title_color=TEXT,
+                 title_size=dp(16), separator_color=LINE, background='',
+                 background_color=SURFACE)
+
+
+# ---------------------------------------------------------------------------
+# Classes
+# ---------------------------------------------------------------------------
+
+
 class SplashScreen(Screen):
     """Ecran de demarrage (photo + titre). v1 : origine."""
     pass
@@ -811,6 +829,8 @@ class ProfilScreen(Screen):
 
 
 class DetailScreen(Screen):
+    """Fiche detaillee d'une bouteille (plein ecran, sans barre d'onglets). v2 : refonte visuelle."""
+
     def show_bottle(self, bottle):
         """Fiche d'une bouteille : photo, nom, statut + frise de garde, valeurs, note.
         v2 : refonte visuelle (Fraunces, frise, chiffres en serif, boutons arrondis)."""
@@ -941,34 +961,6 @@ class DetailScreen(Screen):
         scroll.add_widget(content)
         root.add_widget(scroll)
         self.add_widget(root)
-
-
-def export_cave_text(bottles):
-    """Texte d'export de toute la cave (une bouteille par bloc). v1 : origine."""
-    lines = ["Ma Cave - export", ""]
-    for b in bottles:
-        status, status_label = compute_status(b)
-        lines.append(f'{b.get("nom","?")} {b.get("millesime","")} - {b.get("appellation","")}')
-        lines.append(f'  {b.get("cepage","")} | {status_label}')
-        if b.get("prix_paye") or b.get("prix_estime"):
-            lines.append(f'  Payé : {b.get("prix_paye","-")} € | Estimé : {b.get("prix_estime","-")} €')
-        lines.append("")
-    return "\n".join(lines)
-
-
-def share_text(title, text):
-    """Partage un texte via la feuille de partage Android. v1 : origine."""
-    try:
-        from jnius import autoclass
-        from android import mActivity
-        Intent = autoclass('android.content.Intent')
-        intent = Intent(Intent.ACTION_SEND)
-        intent.setType("text/plain")
-        intent.putExtra(Intent.EXTRA_TEXT, text)
-        chooser = Intent.createChooser(intent, title)
-        mActivity.startActivity(chooser)
-    except Exception as e:
-        print(f"Partage indisponible: {e}")
 
 
 class WineApp(App):
@@ -1895,11 +1887,9 @@ class WineApp(App):
         popup.open()
 
 
-def styled_popup(title, content, size_hint):
-    """Popup aux couleurs de l'app. v2 : creation."""
-    return Popup(title=title, content=content, size_hint=size_hint, title_color=TEXT,
-                 title_size=dp(16), separator_color=LINE, background='',
-                 background_color=SURFACE)
+# ---------------------------------------------------------------------------
+# Appels
+# ---------------------------------------------------------------------------
 
 
 if __name__ == "__main__":
