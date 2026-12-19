@@ -23,7 +23,7 @@ from datetime import date
 import certifi
 
 from theme import (BG, SURFACE, TEXT, TEXT_2, TEXT_MUTED, LINE, ACCENT, ON_ACCENT,
-                   STATUS_COLORS, STATUS_SHORT, TYPE_COLORS, SERIF,
+                   STATUS_COLORS, STATUS_SHORT, TYPE_COLORS,
                    text_label, paint_bg, hairline_below, status_dot, frise_block)
 
 from kivy.app import App
@@ -43,6 +43,7 @@ APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_FILE = os.path.join(APP_DIR, "cave.json")
 SETTINGS_FILE = os.path.join(APP_DIR, "settings.json")
 def _new_temp_photo_path(suffix):
+    """Chemin d'un fichier temporaire pour une photo d'etiquette. v1 : origine."""
     return os.path.join(APP_DIR, f"temp_label_{suffix}_{int(time.time()*1000)}.jpg")
 PHOTOS_DIR = os.path.join(APP_DIR, "photos")
 os.makedirs(PHOTOS_DIR, exist_ok=True)
@@ -54,6 +55,7 @@ SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
 # ---------------------------------------------------------------------------
 
 def load_bottles():
+    """Lit la liste des bouteilles depuis cave.json. v1 : origine."""
     if os.path.exists(DATA_FILE):
         try:
             with open(DATA_FILE, "r", encoding="utf-8") as f:
@@ -64,11 +66,13 @@ def load_bottles():
 
 
 def save_bottles(bottles):
+    """Ecrit la liste des bouteilles dans cave.json. v1 : origine."""
     with open(DATA_FILE, "w", encoding="utf-8") as f:
         json.dump(bottles, f, ensure_ascii=False, indent=2)
 
 
 def load_settings():
+    """Lit les reglages (cle API) depuis settings.json. v1 : origine."""
     if os.path.exists(SETTINGS_FILE):
         try:
             with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
@@ -79,6 +83,7 @@ def load_settings():
 
 
 def save_settings(settings):
+    """Ecrit les reglages dans settings.json. v1 : origine."""
     with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
         json.dump(settings, f, ensure_ascii=False, indent=2)
 
@@ -88,6 +93,7 @@ def save_settings(settings):
 # ---------------------------------------------------------------------------
 
 def compute_status(bottle):
+    """Statut de garde (now/wait/late/unknown) et son libelle, selon millesime et garde. v1 : origine."""
     try:
         millesime = int(bottle.get("millesime", ""))
     except (ValueError, TypeError):
@@ -151,6 +157,7 @@ def fmt_money(value):
 
 
 def compute_benefice(bottle):
+    """Plus-value = prix estime - prix paye, ou None si inconnu. v1 : origine."""
     try:
         paye = float(bottle.get("prix_paye") or "")
         estime = float(bottle.get("prix_estime") or "")
@@ -161,16 +168,12 @@ def compute_benefice(bottle):
 TYPE_OPTIONS = ["Rouge", "Blanc", "Rose", "Petillant", "Autre"]
 # Libelles affiches (les cles de donnees restent inchangees)
 TYPE_DISPLAY = {"Rose": "Rosé", "Petillant": "Pétillant"}
+TYPE_KEY = {v: k for k, v in TYPE_DISPLAY.items()}  # libelle -> cle de donnees
 
-# Jetons de design : voir theme.py (anciens noms conserves comme alias)
-CREAM = SURFACE
-CREAM_ALT = BG
-ACCENT_DARK = ACCENT
-TEXT_DARK = TEXT
-WHITE = (1, 1, 1, 1)
 
 
 def compute_type_breakdown(bottles):
+    """Repartition des bouteilles par type : (type, nombre, pourcentage). v1 : origine."""
     counts = {}
     for b in bottles:
         t = b.get("type") or "Autre"
@@ -181,6 +184,7 @@ def compute_type_breakdown(bottles):
 
 
 def compute_top_terms(bottles, field, top_n=3):
+    """Termes les plus frequents d'un champ (ex. cepage). v1 : origine."""
     counter = Counter()
     for b in bottles:
         raw = (b.get(field) or "").strip()
@@ -196,6 +200,7 @@ def compute_top_terms(bottles, field, top_n=3):
 
 
 def matches_search(bottle, query):
+    """Vrai si la bouteille correspond a la recherche (nom, appellation, cepage, region). v1 : origine."""
     if not query:
         return True
     q = query.lower().strip()
@@ -207,6 +212,7 @@ def matches_search(bottle, query):
 
 
 def sort_bottles(bottles, mode):
+    """Trie les bouteilles selon le mode : Statut, Nom, Prix, Millesime. v1 : origine."""
     if mode == "Nom":
         return sorted(bottles, key=lambda b: (b.get("nom") or "").lower())
     if mode == "Prix":
@@ -281,6 +287,7 @@ def open_camera(temp_path, on_captured, on_error):
 
 
 def pick_image_from_gallery(temp_path, on_picked, on_error):
+    """Ouvre la galerie Android et copie l'image choisie vers temp_path. v1 : origine."""
     try:
         from jnius import autoclass
         from android import activity, mActivity  # noqa
@@ -293,11 +300,11 @@ def pick_image_from_gallery(temp_path, on_picked, on_error):
                 return
             try:
                 if intent is None:
-                    on_error_mainthread("Aucune image sélectionnée.")
+                    on_error_mainthread("Aucune image sélectionnée")
                     return
                 uri = intent.getData()
                 if uri is None:
-                    on_error_mainthread("Aucune image sélectionnée.")
+                    on_error_mainthread("Aucune image sélectionnée")
                     return
                 _save_uri_to_file(uri, temp_path)
                 activity.unbind(on_activity_result=on_activity_result)
@@ -322,6 +329,7 @@ def pick_image_from_gallery(temp_path, on_picked, on_error):
 
 
 def _save_uri_to_file(uri, dest_path):
+    """Copie le contenu d'une URI Android vers un fichier local. v1 : origine."""
     from jnius import autoclass
     from android import mActivity
 
@@ -362,6 +370,7 @@ def _save_uri_to_file(uri, dest_path):
 
 
 def share_bottle(bottle):
+    """Partage le texte d'une bouteille via la feuille de partage Android. v1 : origine."""
     try:
         from jnius import autoclass
         from android import mActivity
@@ -408,6 +417,7 @@ Utilise le verso s'il est fourni pour affiner le cépage exact et toute info com
 
 
 def test_api_key(api_key, on_success, on_error):
+    """Teste la cle API Gemini en arriere-plan (callbacks succes/erreur). v1 : origine."""
     def worker():
         try:
             url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
@@ -433,6 +443,7 @@ def test_api_key(api_key, on_success, on_error):
 
 
 def analyze_label(image_paths, api_key, on_success, on_error):
+    """Envoie les photos d'etiquette a Gemini et renvoie les champs du vin. v1 : origine."""
     def worker():
         try:
             parts = [{"text": PROMPT}]
@@ -773,23 +784,29 @@ KV = """
 
 
 class SplashScreen(Screen):
+    """Ecran de demarrage (photo + titre). v1 : origine."""
     pass
 
 
 class HomeScreen(Screen):
+    """Ecran Accueil. v1 : origine."""
     pass
 
 
 class CaveScreen(Screen):
+    """Ecran Ma cave. v1 : origine."""
     def open_settings(self):
+        """Ouvre le popup des parametres. v1 : origine."""
         App.get_running_app().show_settings_popup()
 
 
 class ScanScreen(Screen):
+    """Ecran Scanner / modification. v1 : origine."""
     pass
 
 
 class ProfilScreen(Screen):
+    """Ecran Profil. v1 : origine."""
     pass
 
 
@@ -798,7 +815,6 @@ class DetailScreen(Screen):
         """Fiche d'une bouteille : photo, nom, statut + frise de garde, valeurs, note.
         v2 : refonte visuelle (Fraunces, frise, chiffres en serif, boutons arrondis)."""
         from kivy.uix.boxlayout import BoxLayout
-        from kivy.uix.button import Button
         from kivy.uix.floatlayout import FloatLayout
         from kivy.uix.scrollview import ScrollView
         from kivy.uix.image import Image as KivyImage
@@ -816,7 +832,8 @@ class DetailScreen(Screen):
         img_source = photo_path if (photo_path and os.path.exists(photo_path)) else 'assets/vineyard_bg.jpg'
         clip = Factory.ClipBox(size=header.size, pos=header.pos)
         header.bind(size=lambda w, v: setattr(clip, "size", v), pos=lambda w, v: setattr(clip, "pos", v))
-        img = KivyImage(source=img_source, allow_stretch=True, keep_ratio=True)
+        img = KivyImage(source=img_source, allow_stretch=True, keep_ratio=True,
+                        size_hint=(None, None))
 
         def _fit_cover(*_a):
             if not img.texture:
@@ -845,7 +862,7 @@ class DetailScreen(Screen):
 
         back_btn = Button(text="Retour", size_hint=(None, None), size=(dp(80), dp(32)),
                           background_normal='', background_down='', background_color=(0, 0, 0, 0),
-                          color=(1, 1, 1, 1), font_size=dp(13))
+                          color=ON_ACCENT, font_size=dp(12))
         paint_bg(back_btn, (0.137, 0.122, 0.114, 0.45), radius=10)
         back_btn.bind(on_release=lambda *_: App.get_running_app().go_cave())
 
@@ -871,7 +888,7 @@ class DetailScreen(Screen):
         meta_parts = [TYPE_DISPLAY.get(wtype, wtype), bottle.get("cepage", ""), str(bottle.get("millesime", "") or "")]
         type_row = BoxLayout(size_hint_y=None, height=dp(24), spacing=dp(8))
         type_row.add_widget(Widget(size_hint_x=None, width=0))
-        type_row.add_widget(status_dot(TYPE_COLORS.get(wtype, (0.5, 0.5, 0.5, 1))))
+        type_row.add_widget(status_dot(TYPE_COLORS.get(wtype, TYPE_COLORS["Autre"])))
         type_row.add_widget(text_label(" · ".join(p for p in meta_parts if p), size=13, color=TEXT_2))
         content.add_widget(type_row)
 
@@ -905,7 +922,8 @@ class DetailScreen(Screen):
             sign = "+" if benefice >= 0 else ""
             fig(f'{sign}{benefice:g} €', "Plus-value",
                 STATUS_COLORS["now"] if benefice >= 0 else STATUS_COLORS["late"])
-        content.add_widget(price_row)
+        if price_row.children:
+            content.add_widget(price_row)
 
         if bottle.get("note_ia"):
             content.add_widget(text_label("Note du sommelier", size=12, color=TEXT_MUTED, height=20))
@@ -926,6 +944,7 @@ class DetailScreen(Screen):
 
 
 def export_cave_text(bottles):
+    """Texte d'export de toute la cave (une bouteille par bloc). v1 : origine."""
     lines = ["Ma Cave - export", ""]
     for b in bottles:
         status, status_label = compute_status(b)
@@ -938,6 +957,7 @@ def export_cave_text(bottles):
 
 
 def share_text(title, text):
+    """Partage un texte via la feuille de partage Android. v1 : origine."""
     try:
         from jnius import autoclass
         from android import mActivity
@@ -952,7 +972,9 @@ def share_text(title, text):
 
 
 class WineApp(App):
+    """Application : etat (bouteilles, reglages), navigation et construction des ecrans. v1 : origine."""
     def build(self):
+        """Construit l'arbre de widgets, charge KV et donnees, planifie le passage au menu. v1 : origine."""
         self.title = "Ma Cave"
         self.bottles = load_bottles()
         self.settings = load_settings()
@@ -996,12 +1018,14 @@ class WineApp(App):
         self.rebuild_tab_bar()
 
         sm.bind(current=lambda *_: self.on_screen_change())
+        self.on_screen_change()
 
         Clock.schedule_once(self._go_home_safe, 1.8)
         Window.bind(on_keyboard=self._on_android_back)
         return root_layout
 
     def _on_android_back(self, window, key, *args):
+        """Bouton retour Android : fiche -> liste, scan -> annule, sinon accueil. v1 : origine."""
         if key != 27:
             return False
         if self.sm.current == "detail":
@@ -1016,6 +1040,7 @@ class WineApp(App):
         return False
 
     def _request_android_permissions(self):
+        """Demande camera et stockage sur Android (ignore hors Android). v1 : origine."""
         try:
             from android.permissions import request_permissions, Permission
             perms = []
@@ -1029,6 +1054,7 @@ class WineApp(App):
             print(f"Permissions non demandees (normal hors Android) : {e}")
 
     def _go_home_safe(self, dt):
+        """Passe du splash a l'accueil, popup d'erreur si plantage. v1 : origine."""
         try:
             self.sm.current = "home"
         except Exception:
@@ -1048,6 +1074,7 @@ class WineApp(App):
         styled_popup("Erreur de démarrage", box, (0.95, 0.9)).open()
 
     def on_screen_change(self):
+        """Masque la barre d'onglets sur splash/fiche, reconstruit l'accueil si besoin. v1 : origine."""
         if not hasattr(self, "tab_bar_container"):
             return
         try:
@@ -1064,8 +1091,8 @@ class WineApp(App):
 
     # -- tab bar --------------------------------------------------------
     def rebuild_tab_bar(self):
+        """Reconstruit la barre d'onglets (icone + libelle, actif en bordeaux). v1 : origine."""
         from kivy.uix.boxlayout import BoxLayout
-        from kivy.uix.label import Label
         from kivy.factory import Factory
 
         self.tab_bar_container.clear_widgets()
@@ -1159,9 +1186,11 @@ class WineApp(App):
         self.tab_bar_container.add_widget(bar)
 
     def go_cave(self):
+        """Va a l'ecran Ma cave. v1 : origine."""
         self.sm.current = "cave"
 
     def open_scan_for_add(self):
+        """Ouvre le formulaire d'ajout vide. v1 : origine."""
         self._reset_form_state()
         self.build_scan_content()
         self.sm.current = "scan"
@@ -1191,7 +1220,7 @@ class WineApp(App):
             seg = Widget()
             seg.size_hint_x = max(pct, 4) / 100
             with seg.canvas:
-                Color(*TYPE_COLORS.get(t, (0.5, 0.5, 0.5, 1)))
+                Color(*TYPE_COLORS.get(t, TYPE_COLORS["Autre"]))
                 rect = RoundedRectangle(pos=seg.pos, size=seg.size, radius=[dp(4)])
             seg.bind(pos=lambda w, v, r=rect: setattr(r, "pos", v),
                      size=lambda w, v, r=rect: setattr(r, "size", v))
@@ -1256,7 +1285,7 @@ class WineApp(App):
         photo_path = bottle.get("photo_path")
         has_photo = photo_path and os.path.exists(photo_path)
         thumb = Factory.ClipBox(size_hint=(None, None), size=(dp(36), dp(40)))
-        paint_bg(thumb, TYPE_COLORS.get(bottle.get("type") or "Autre", (0.5, 0.5, 0.5, 1)), radius=6)
+        paint_bg(thumb, TYPE_COLORS.get(bottle.get("type") or "Autre", TYPE_COLORS["Autre"]), radius=6)
         if has_photo:
             thumb.add_widget(KivyImage(source=photo_path, allow_stretch=True, keep_ratio=False))
         thumb_col = BoxLayout(orientation="vertical", size_hint_x=None, width=dp(36))
@@ -1342,7 +1371,7 @@ class WineApp(App):
         sort_spinner = Spinner(text=self.sort_mode, values=["Statut", "Nom", "Prix", "Millésime"],
                                size_hint_x=None, width=dp(112), background_normal='',
                                background_down='', background_color=(0, 0, 0, 0), color=TEXT,
-                               font_size=dp(13))
+                               font_size=dp(14))
         paint_bg(sort_spinner, SURFACE, radius=10, line=True)
         sort_spinner.bind(text=lambda w, v: self._on_sort_change(v))
         search_row.add_widget(sort_spinner)
@@ -1355,10 +1384,12 @@ class WineApp(App):
         self.refresh_list()
 
     def _on_search_change(self, value):
+        """Memorise la recherche et rafraichit la liste. v1 : origine."""
         self.search_query = value
         self.refresh_list()
 
     def _on_sort_change(self, value):
+        """Memorise le mode de tri et rafraichit la liste. v1 : origine."""
         self.sort_mode = value
         self.refresh_list()
 
@@ -1384,10 +1415,12 @@ class WineApp(App):
         return self._bottle_row(bottle, deletable=True)
 
     def open_detail(self, bottle):
+        """Ouvre la fiche d'une bouteille. v1 : origine."""
         self.detail_screen.show_bottle(bottle)
         self.sm.current = "detail"
 
     def remove_bottle(self, bottle):
+        """Supprime une bouteille, ses photos, puis rafraichit les ecrans. v1 : origine."""
         for key in ("photo_path", "photo_path_back"):
             p = bottle.get(key)
             if p and os.path.exists(p):
@@ -1403,8 +1436,8 @@ class WineApp(App):
 
     # -- SCAN (add / edit) --------------------------------------------
     def build_scan_content(self):
+        """Construit le formulaire d'ajout / modification (photos, champs, apercu IA). v1 : origine."""
         from kivy.uix.boxlayout import BoxLayout
-        from kivy.uix.label import Label
         from kivy.factory import Factory
 
         content = self.scan_screen.ids.scan_content
@@ -1470,7 +1503,7 @@ class WineApp(App):
         self.inputs = {}
 
         content.add_widget(text_label("Type de vin", size=12, color=TEXT_MUTED, height=16))
-        self.type_spinner = Spinner(text="Rouge", values=TYPE_OPTIONS, size_hint_y=None,
+        self.type_spinner = Spinner(text="Rouge", values=[TYPE_DISPLAY.get(t, t) for t in TYPE_OPTIONS], size_hint_y=None,
                                      height=dp(48), background_normal='', background_down='',
                                      background_color=(0, 0, 0, 0), color=TEXT, font_size=dp(14))
         paint_bg(self.type_spinner, SURFACE, radius=10, line=True)
@@ -1523,9 +1556,11 @@ class WineApp(App):
         if is_edit:
             for key, ti in self.inputs.items():
                 ti.text = str(self.editing_bottle.get(key, "") or "")
-            self.type_spinner.text = self.editing_bottle.get("type", "Rouge")
+            _t = self.editing_bottle.get("type", "Rouge")
+            self.type_spinner.text = TYPE_DISPLAY.get(_t, _t)
 
     def _set_photo_side(self, side):
+        """Bascule Recto/Verso et reconstruit le formulaire. v1 : origine."""
         self.photo_side = side
         self.build_scan_content()
 
@@ -1552,11 +1587,13 @@ class WineApp(App):
             container.add_widget(text_label(str(a["note_ia"]), size=12, color=TEXT_MUTED, wrap=True))
 
     def _photo_status_text(self):
+        """Texte d'etat des photos recto/verso. v1 : origine."""
         front = "prêt" if self.pending_photo and os.path.exists(self.pending_photo) else "manquant"
         back = "prêt" if self.pending_photo_back and os.path.exists(self.pending_photo_back) else "aucun"
         return f"Recto : {front}  ·  Verso : {back}"
 
     def start_edit(self, bottle):
+        """Ouvre le formulaire en modification pour une bouteille. v1 : origine."""
         self.editing_bottle = bottle
         self.analysis_result = None
         self.photo_side = "Recto"
@@ -1568,11 +1605,13 @@ class WineApp(App):
         self.sm.current = "scan"
 
     def cancel_form(self):
+        """Annule le formulaire et revient a la liste. v1 : origine."""
         self._reset_form_state()
         self.sm.current = "cave"
 
     # -- photo picking / analysis -------------------------------------
     def take_photo(self):
+        """Lance l'appareil photo pour la face courante. v1 : origine."""
         self.photo_status_label.text = "Ouverture de l'appareil photo..."
         target = _new_temp_photo_path("back" if self.photo_side == "Verso" else "front")
 
@@ -1591,6 +1630,7 @@ class WineApp(App):
         open_camera(target, on_captured, on_error)
 
     def pick_photo(self):
+        """Lance la galerie pour la face courante. v1 : origine."""
         self.photo_status_label.text = "Ouverture de la galerie..."
         target = _new_temp_photo_path("back" if self.photo_side == "Verso" else "front")
 
@@ -1609,19 +1649,20 @@ class WineApp(App):
         pick_image_from_gallery(target, on_picked, on_error)
 
     def analyze_photo(self):
+        """Lance l'analyse IA des photos et gere les messages d'etat. v1 : origine."""
         if not self.pending_photo:
-            self.photo_status_label.text = "Choisissez d'abord une photo recto."
+            self.photo_status_label.text = "Choisissez d'abord une photo recto"
             return
         api_key = self.settings.get("api_key", "").strip()
         if not api_key:
-            self.photo_status_label.text = "Ajoutez votre cle API (onglet Profil)."
+            self.photo_status_label.text = "Ajoutez votre clé API (onglet Profil)"
             return
 
         self.photo_status_label.text = "Analyse en cours..."
 
         def on_success(parsed):
             if self.editing_bottle is not None:
-                self.photo_status_label.text = "Analyse terminee."
+                self.photo_status_label.text = "Analyse terminée"
                 mapping = ["nom", "appellation", "millesime", "cepage", "region",
                            "garde_min", "garde_max", "prix_estime"]
                 for key in mapping:
@@ -1636,11 +1677,11 @@ class WineApp(App):
             if meaningful:
                 self.analysis_result = parsed
                 self.build_scan_content()
-                self.photo_status_label.text = "Analyse terminee."
+                self.photo_status_label.text = "Analyse terminée"
             else:
                 self.analysis_result = None
                 self.build_scan_content()
-                self.photo_status_label.text = "Analyse peu concluante, completez manuellement."
+                self.photo_status_label.text = "Analyse peu concluante, complétez manuellement"
                 mapping = ["nom", "appellation", "millesime", "cepage", "region",
                            "garde_min", "garde_max", "prix_estime"]
                 for key in mapping:
@@ -1657,6 +1698,7 @@ class WineApp(App):
 
     # -- persistence helpers ---------------------------------------
     def _persist_photo(self, pending_path, suffix):
+        """Deplace une photo temporaire vers le dossier photos. v1 : origine."""
         if not pending_path or not os.path.exists(pending_path):
             return None
         if os.path.dirname(pending_path) == PHOTOS_DIR:
@@ -1670,6 +1712,7 @@ class WineApp(App):
             return None
 
     def _reset_form_state(self):
+        """Remet a zero l'etat du formulaire (photos, analyse, edition). v1 : origine."""
         self.pending_photo = None
         self.pending_photo_back = None
         self._pending_note_ia = ""
@@ -1679,13 +1722,14 @@ class WineApp(App):
 
     # -- CRUD -----------------------------------------------------------
     def add_bottle(self):
+        """Valide le formulaire : cree ou met a jour la bouteille et l'enregistre. v1 : origine."""
         using_preview = (not self.editing_bottle) and self.analysis_result
 
         if using_preview:
             a = self.analysis_result
             nom = str(a.get("nom") or "").strip()
             if not nom:
-                self.photo_status_label.text = "Analyse incomplete : nom manquant."
+                self.photo_status_label.text = "Analyse incomplète : nom manquant"
                 return
             bottle = {
                 "nom": nom,
@@ -1702,12 +1746,12 @@ class WineApp(App):
         else:
             nom = self.inputs["nom"].text.strip()
             if not nom:
-                self.photo_status_label.text = "Indiquez au moins un nom de vin."
+                self.photo_status_label.text = "Indiquez au moins un nom de vin"
                 return
             bottle = {k: ti.text.strip() for k, ti in self.inputs.items()}
             bottle["note_ia"] = self._pending_note_ia
 
-        bottle["type"] = self.type_spinner.text
+        bottle["type"] = TYPE_KEY.get(self.type_spinner.text, self.type_spinner.text)
 
         front_path = self._persist_photo(self.pending_photo, "front")
         if front_path:
@@ -1735,7 +1779,7 @@ class WineApp(App):
 
     # -- PROFIL -------------------------------------------------------
     def build_profil_content(self):
-        """Profil : carte identite, reglages (cle API, unite, export). v2 : refonte visuelle."""
+        """Profil : carte identité, réglages (clé API, unité, export). v2 : refonte visuelle."""
         from kivy.uix.boxlayout import BoxLayout
         from kivy.factory import Factory
 
@@ -1798,7 +1842,7 @@ class WineApp(App):
 
     # -- settings popup ---------------------------------------------
     def show_settings_popup(self):
-        """Popup de saisie / test de la cle API Gemini. v2 : refonte visuelle."""
+        """Popup de saisie / test de la clé API Gemini. v2 : refonte visuelle."""
         from kivy.uix.boxlayout import BoxLayout
         from kivy.factory import Factory
 

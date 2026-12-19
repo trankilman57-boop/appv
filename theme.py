@@ -141,7 +141,7 @@ def status_dot(color, diameter=8):
     """Petit point de statut. v1 : creation."""
     from kivy.graphics import Ellipse
     d = dp(diameter)
-    w = Widget(size_hint=(None, None), size=(d, d))
+    w = Widget(size_hint=(None, None), size=(d, d), pos_hint={"center_y": 0.5})
     with w.canvas:
         Color(*color)
         el = Ellipse(pos=w.pos, size=w.size)

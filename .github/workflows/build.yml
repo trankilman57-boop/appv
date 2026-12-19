@@ -20,6 +20,15 @@ jobs:
           mkdir -p /github/home/.android
           cp debug.keystore /github/home/.android/debug.keystore
 
+      - name: Prepare Android SDK (build-tools 34.0.0)
+        # buildozer choisit build-tools 38.0.0rc2 (introuvable) puis echoue sur aidl.
+        # 1er passage : telecharge le SDK (echec attendu), puis on installe build-tools 34.0.0.
+        run: |
+          buildozer android debug || true
+          SDK=/github/home/.buildozer/android/platform/android-sdk
+          yes | $SDK/tools/bin/sdkmanager --sdk_root=$SDK "build-tools;34.0.0"
+          ls $SDK/build-tools
+
       - name: Build APK with Buildozer
         run: buildozer android debug
 
