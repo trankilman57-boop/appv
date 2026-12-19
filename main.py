@@ -1,3 +1,14 @@
+# main.py - Ma Cave (Kivy) : suivi de cave a vin, analyse d'etiquette par IA (Gemini)
+#
+# Journal des versions
+# v1 : version d'origine (palette terracotta, cartes blanches)
+# v2 (2026-12-19) : refonte visuelle complete. Palette papier + bordeaux (theme.py),
+#                   Fraunces + IBM Plex Sans, frise de garde (compute_window / frise_block),
+#                   lignes de liste a filets, onglets sans pastille, accents et symbole euro.
+#                   Logique de donnees inchangee (compute_status, tri, recherche, IA).
+#
+# Ordre du fichier : journal, variables, fonctions, classes, appels.
+
 import json
 import os
 import ssl
@@ -11,6 +22,10 @@ from datetime import date
 
 import certifi
 
+from theme import (BG, SURFACE, TEXT, TEXT_2, TEXT_MUTED, LINE, ACCENT, ON_ACCENT,
+                   STATUS_COLORS, STATUS_SHORT, TYPE_COLORS, SERIF,
+                   text_label, paint_bg, hairline_below, status_dot, frise_block)
+
 from kivy.app import App
 from kivy.lang import Builder
 from kivy.clock import mainthread, Clock
@@ -18,6 +33,7 @@ from kivy.uix.screenmanager import ScreenManager, Screen
 from kivy.uix.popup import Popup
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.spinner import Spinner
+from kivy.uix.button import Button
 from kivy.uix.widget import Widget
 from kivy.graphics import Color, Rectangle, RoundedRectangle
 from kivy.metrics import dp
@@ -104,14 +120,34 @@ def compute_status(bottle):
     return "now", "À boire maintenant"
 
 
-STATUS_COLORS = {
-    "now": (0.561, 0.659, 0.463, 1),      # #8FA876
-    "wait": (0.851, 0.663, 0.424, 1),     # #D9A96C
-    "late": (0.851, 0.533, 0.408, 1),     # #D98868
-    "unknown": (0.6, 0.6, 0.6, 1),
-}
 STATUS_ORDER = {"now": 0, "wait": 1, "late": 2, "unknown": 3}
-STATUS_SHORT = {"now": "Pret", "wait": "Attendre", "late": "Passe", "unknown": "?"}
+
+
+def compute_window(bottle):
+    """Fenetre de garde en annees absolues : (millesime, debut, fin, annee_en_cours).
+    None si millesime ou garde inconnus. Meme logique que compute_status.
+    v2 : creation (frise de garde)."""
+    try:
+        millesime = int(bottle.get("millesime", ""))
+    except (ValueError, TypeError):
+        return None
+    vals = []
+    for key in ("garde_min", "garde_max"):
+        try:
+            raw = bottle.get(key, "")
+            vals.append(int(raw) if raw not in (None, "") else None)
+        except (ValueError, TypeError):
+            vals.append(None)
+    if vals[0] is None and vals[1] is None:
+        return None
+    debut = vals[0] if vals[0] is not None else 0
+    fin = vals[1] if vals[1] is not None else debut + 5
+    return (millesime, millesime + debut, millesime + fin, date.today().year)
+
+
+def fmt_money(value):
+    """'32' -> '32 €'. v2 : creation."""
+    return f"{value} €"
 
 
 def compute_benefice(bottle):
@@ -123,21 +159,14 @@ def compute_benefice(bottle):
     return round(estime - paye, 2)
 
 TYPE_OPTIONS = ["Rouge", "Blanc", "Rose", "Petillant", "Autre"]
-TYPE_COLORS = {
-    "Rouge": (0.757, 0.380, 0.420, 1),     # #C1616B
-    "Blanc": (0.890, 0.784, 0.471, 1),     # #E3C878
-    "Rose": (0.937, 0.690, 0.714, 1),      # #EFB0B6
-    "Petillant": (0.851, 0.788, 0.537, 1), # #D9C989
-    "Autre": (0.541, 0.541, 0.541, 1),     # #8A8A8A
-}
+# Libelles affiches (les cles de donnees restent inchangees)
+TYPE_DISPLAY = {"Rose": "Rosé", "Petillant": "Pétillant"}
 
-# Brand tokens from the design handoff
-CREAM = (0.984, 0.945, 0.894, 1)       # #FBF1E4
-CREAM_ALT = (0.969, 0.925, 0.867, 1)   # #F7ECDD
-ACCENT = (0.757, 0.482, 0.329, 1)      # #C17B54
-ACCENT_DARK = (0.659, 0.384, 0.247, 1) # #A8623F
-TEXT_DARK = (0.169, 0.129, 0.110, 1)   # #2B211C
-TEXT_MUTED = (0.169, 0.129, 0.110, 0.6)
+# Jetons de design : voir theme.py (anciens noms conserves comme alias)
+CREAM = SURFACE
+CREAM_ALT = BG
+ACCENT_DARK = ACCENT
+TEXT_DARK = TEXT
 WHITE = (1, 1, 1, 1)
 
 
@@ -187,7 +216,7 @@ def sort_bottles(bottles, mode):
             except ValueError:
                 return 0
         return sorted(bottles, key=price_key)
-    if mode == "Millesime":
+    if mode in ("Millesime", "Millésime"):
         def year_key(b):
             try:
                 return -int(b.get("millesime"))
@@ -470,29 +499,34 @@ def analyze_label(image_paths, api_key, on_success, on_error):
 
 KV = """
 #:import dp kivy.metrics.dp
+#:set C_BG 0.953, 0.941, 0.922, 1
+#:set C_SURF 0.984, 0.980, 0.969, 1
+#:set C_TEXT 0.137, 0.122, 0.114, 1
+#:set C_MUTED 0.137, 0.122, 0.114, 0.5
+#:set C_LINE 0.137, 0.122, 0.114, 0.09
+#:set C_ACC 0.478, 0.180, 0.227, 1
+#:set C_ACC_DOWN 0.36, 0.13, 0.17, 1
 
 <RoundCard@BoxLayout>:
     canvas.before:
         Color:
-            rgba: 1, 1, 1, 1
+            rgba: C_SURF
         RoundedRectangle:
             pos: self.pos
             size: self.size
-            radius: [dp(14)]
+            radius: [dp(12)]
+        Color:
+            rgba: C_LINE
+        Line:
+            rounded_rectangle: self.x, self.y, self.width, self.height, dp(12)
+            width: 1
 
 <StatCard@BoxLayout>:
-    canvas.before:
-        Color:
-            rgba: 1, 1, 1, 1
-        RoundedRectangle:
-            pos: self.pos
-            size: self.size
-            radius: [dp(14)]
 
 <AccentBar@Widget>:
     bar_color: 0.6, 0.6, 0.6, 1
     size_hint_x: None
-    width: dp(5)
+    width: dp(4)
     canvas:
         Color:
             rgba: self.bar_color
@@ -501,29 +535,71 @@ KV = """
             size: self.size
 
 <StyledInput@TextInput>:
-    background_color: 1, 1, 1, 1
-    foreground_color: 0.169, 0.129, 0.110, 1
-    cursor_color: 0.757, 0.482, 0.329, 1
-    padding: [dp(10), dp(10), dp(10), dp(10)]
+    background_normal: ''
+    background_active: ''
+    background_color: 0, 0, 0, 0
+    foreground_color: C_TEXT
+    hint_text_color: C_MUTED
+    cursor_color: C_ACC
+    padding: [dp(12), dp(14), dp(12), dp(14)]
     size_hint_y: None
-    height: dp(44)
+    height: dp(48)
     multiline: False
+    canvas.before:
+        Color:
+            rgba: C_SURF
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(10)]
+        Color:
+            rgba: C_ACC if self.focus else C_LINE
+        Line:
+            rounded_rectangle: self.x, self.y, self.width, self.height, dp(10)
+            width: 1
 
 <PrimaryButton@Button>:
     background_normal: ''
-    background_color: 0.757, 0.482, 0.329, 1
-    color: 0.984, 0.945, 0.894, 1
-    bold: True
+    background_down: ''
+    background_color: 0, 0, 0, 0
+    color: 1, 1, 1, 1
     size_hint_y: None
-    height: dp(46)
+    height: dp(48)
+    canvas.before:
+        Color:
+            rgba: C_ACC_DOWN if self.state == 'down' else C_ACC
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(10)]
 
 <GhostButton@Button>:
     background_normal: ''
-    background_color: 0.984, 0.945, 0.894, 1
-    color: 0.757, 0.482, 0.329, 1
-    bold: True
+    background_down: ''
+    background_color: 0, 0, 0, 0
+    color: C_ACC
     size_hint_y: None
     height: dp(40)
+    canvas.before:
+        Color:
+            rgba: (0.137, 0.122, 0.114, 0.06) if self.state == 'down' else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(10)]
+        Color:
+            rgba: C_LINE
+        Line:
+            rounded_rectangle: self.x, self.y, self.width, self.height, dp(10)
+            width: 1
+
+<SpinnerOption>:
+    background_normal: ''
+    background_down: ''
+    background_color: (0.92, 0.90, 0.87, 1) if self.state == 'down' else C_SURF
+    color: C_TEXT
+    size_hint_y: None
+    height: dp(44)
 
 <CardButton@ButtonBehavior+BoxLayout>:
 
@@ -546,7 +622,7 @@ KV = """
 
 <PhotoStrip@FloatLayout>:
     size_hint_y: None
-    height: dp(220)
+    height: dp(208)
     Image:
         source: 'assets/vineyard_bg.jpg'
         allow_stretch: True
@@ -558,10 +634,26 @@ KV = """
         pos: self.parent.pos
         canvas:
             Color:
-                rgba: 0.984, 0.945, 0.894, 0.4
+                rgba: 0.137, 0.122, 0.114, 0.22
             Rectangle:
                 pos: self.pos
                 size: self.size
+            Color:
+                rgba: 0.137, 0.122, 0.114, 0.38
+            Rectangle:
+                pos: self.x, self.y
+                size: self.width, self.height * 0.45
+    Label:
+        text: 'Ma Cave'
+        font_name: 'Serif'
+        font_size: dp(32)
+        color: 1, 1, 1, 1
+        halign: 'left'
+        valign: 'middle'
+        size_hint: None, None
+        size: self.parent.width - dp(40), dp(40)
+        text_size: self.size
+        pos: self.parent.x + dp(20), self.parent.y + dp(16)
 
 <SplashScreen>:
     FloatLayout:
@@ -578,7 +670,7 @@ KV = """
             pos: root.pos
             canvas:
                 Color:
-                    rgba: 0.13, 0.09, 0.04, 0.38
+                    rgba: 0.137, 0.122, 0.114, 0.45
                 Rectangle:
                     pos: self.pos
                     size: self.size
@@ -590,15 +682,15 @@ KV = """
             Widget:
             Label:
                 text: 'Ma Cave'
-                font_size: dp(40)
-                bold: True
-                color: 1, 0.96, 0.9, 1
+                font_name: 'Serif'
+                font_size: dp(44)
+                color: 1, 1, 1, 1
                 size_hint_y: None
                 height: dp(60)
             Label:
-                text: 'Suivi de cave a vin'
-                font_size: dp(15)
-                color: 1, 0.96, 0.9, 0.85
+                text: 'Suivi de cave à vin'
+                font_size: dp(16)
+                color: 1, 1, 1, 0.8
                 size_hint_y: None
                 height: dp(24)
             Widget:
@@ -606,7 +698,7 @@ KV = """
 <HomeScreen>:
     canvas.before:
         Color:
-            rgba: 0.969, 0.925, 0.867, 1
+            rgba: C_BG
         Rectangle:
             pos: self.pos
             size: self.size
@@ -621,7 +713,7 @@ KV = """
 <CaveScreen>:
     canvas.before:
         Color:
-            rgba: 0.969, 0.925, 0.867, 1
+            rgba: C_BG
         Rectangle:
             pos: self.pos
             size: self.size
@@ -641,7 +733,7 @@ KV = """
 <ScanScreen>:
     canvas.before:
         Color:
-            rgba: 0.969, 0.925, 0.867, 1
+            rgba: C_BG
         Rectangle:
             pos: self.pos
             size: self.size
@@ -655,13 +747,13 @@ KV = """
                 orientation: 'vertical'
                 size_hint_y: None
                 height: self.minimum_height
-                spacing: dp(14)
+                spacing: dp(16)
                 padding: [0, 0, 0, dp(100)]
 
 <ProfilScreen>:
     canvas.before:
         Color:
-            rgba: 0.969, 0.925, 0.867, 1
+            rgba: C_BG
         Rectangle:
             pos: self.pos
             size: self.size
@@ -675,9 +767,11 @@ KV = """
                 orientation: 'vertical'
                 size_hint_y: None
                 height: self.minimum_height
-                spacing: dp(14)
+                spacing: dp(16)
                 padding: [0, 0, 0, dp(100)]
 """
+
+
 class SplashScreen(Screen):
     pass
 
@@ -701,10 +795,12 @@ class ProfilScreen(Screen):
 
 class DetailScreen(Screen):
     def show_bottle(self, bottle):
+        """Fiche d'une bouteille : photo, nom, statut + frise de garde, valeurs, note.
+        v2 : refonte visuelle (Fraunces, frise, chiffres en serif, boutons arrondis)."""
         from kivy.uix.boxlayout import BoxLayout
+        from kivy.uix.button import Button
         from kivy.uix.floatlayout import FloatLayout
         from kivy.uix.scrollview import ScrollView
-        from kivy.uix.label import Label
         from kivy.uix.image import Image as KivyImage
         from kivy.factory import Factory
 
@@ -713,10 +809,7 @@ class DetailScreen(Screen):
         status, status_label = compute_status(bottle)
 
         root = BoxLayout(orientation="vertical")
-        with root.canvas.before:
-            Color(*CREAM_ALT)
-            bg = Rectangle(pos=root.pos, size=root.size)
-        root.bind(pos=lambda w, v: setattr(bg, "pos", v), size=lambda w, v: setattr(bg, "size", v))
+        paint_bg(root, BG)
 
         photo_path = bottle.get("photo_path")
         header = FloatLayout(size_hint_y=None, height=dp(200))
@@ -743,14 +836,17 @@ class DetailScreen(Screen):
 
         overlay = Widget(size=header.size, pos=header.pos)
         with overlay.canvas:
-            Color(0.984, 0.945, 0.894, 0.4)
+            Color(0.137, 0.122, 0.114, 0.22)
             overlay_rect = Rectangle(pos=overlay.pos, size=overlay.size)
         overlay.bind(pos=lambda w, v: setattr(overlay_rect, "pos", v),
                      size=lambda w, v: setattr(overlay_rect, "size", v))
         header.bind(size=lambda w, v: setattr(overlay, "size", v), pos=lambda w, v: setattr(overlay, "pos", v))
         header.add_widget(overlay)
 
-        back_btn = Factory.GhostButton(text="< Retour", size_hint=(None, None), size=(dp(90), dp(32)))
+        back_btn = Button(text="Retour", size_hint=(None, None), size=(dp(80), dp(32)),
+                          background_normal='', background_down='', background_color=(0, 0, 0, 0),
+                          color=(1, 1, 1, 1), font_size=dp(13))
+        paint_bg(back_btn, (0.137, 0.122, 0.114, 0.45), radius=10)
         back_btn.bind(on_release=lambda *_: App.get_running_app().go_cave())
 
         def _position_back_btn(*_):
@@ -762,85 +858,64 @@ class DetailScreen(Screen):
         root.add_widget(header)
 
         scroll = ScrollView(do_scroll_x=False)
-        content = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(6),
-                             padding=[dp(20), dp(16), dp(20), dp(40)])
+        content = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(12),
+                            padding=[dp(20), dp(20), dp(20), dp(40)])
         content.bind(minimum_height=content.setter("height"))
 
-        name_lbl = Label(text=bottle.get("nom", "?"), bold=True, font_size=dp(24),
-                          color=ACCENT_DARK, size_hint_y=None, height=dp(32),
-                          halign="left", valign="middle")
-        name_lbl.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        content.add_widget(name_lbl)
+        content.add_widget(text_label(bottle.get("nom", "?"), size=28, serif=True, wrap=True))
+        sub = " · ".join(x for x in (bottle.get("appellation", ""), bottle.get("region", "")) if x)
+        if sub:
+            content.add_widget(text_label(sub, size=13, color=TEXT_MUTED, height=20))
 
-        sub_lbl = Label(text=f'{bottle.get("appellation","")}  ·  {bottle.get("region","")}',
-                         font_size=dp(13), color=TEXT_MUTED, size_hint_y=None,
-                         height=dp(20), halign="left", valign="middle")
-        sub_lbl.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        content.add_widget(sub_lbl)
-
-        chip_row = BoxLayout(size_hint_y=None, height=dp(34), spacing=dp(10), padding=[0, dp(6), 0, 0])
         wtype = bottle.get("type") or "Autre"
-        type_chip = Label(text=wtype, size_hint=(None, None), size=(dp(80), dp(24)), font_size=dp(11),
-                           bold=True, color=(1, 1, 1, 1))
-        with type_chip.canvas.before:
-            Color(*TYPE_COLORS.get(wtype, (0.5, 0.5, 0.5, 1)))
-            chip_rect = RoundedRectangle(pos=type_chip.pos, size=type_chip.size, radius=[dp(8)])
-        type_chip.bind(pos=lambda w, v: setattr(chip_rect, "pos", v),
-                        size=lambda w, v: setattr(chip_rect, "size", v))
-        chip_row.add_widget(type_chip)
-        chip_row.add_widget(Label(text=bottle.get("cepage", ""), font_size=dp(12.5), color=TEXT_DARK))
-        content.add_widget(chip_row)
+        meta_parts = [TYPE_DISPLAY.get(wtype, wtype), bottle.get("cepage", ""), str(bottle.get("millesime", "") or "")]
+        type_row = BoxLayout(size_hint_y=None, height=dp(24), spacing=dp(8))
+        type_row.add_widget(Widget(size_hint_x=None, width=0))
+        type_row.add_widget(status_dot(TYPE_COLORS.get(wtype, (0.5, 0.5, 0.5, 1))))
+        type_row.add_widget(text_label(" · ".join(p for p in meta_parts if p), size=13, color=TEXT_2))
+        content.add_widget(type_row)
 
-        millesime_lbl = Label(text=f'Millesime {bottle.get("millesime","?")}', font_size=dp(16),
-                               color=ACCENT, bold=True, size_hint_y=None,
-                               height=dp(24), halign="left", valign="middle")
-        millesime_lbl.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        content.add_widget(millesime_lbl)
+        status_card = Factory.RoundCard(orientation="vertical", size_hint_y=None,
+                                        padding=dp(16), spacing=dp(12))
+        status_card.bind(minimum_height=status_card.setter("height"))
+        s_row = BoxLayout(size_hint_y=None, height=dp(24), spacing=dp(8))
+        s_row.add_widget(status_dot(STATUS_COLORS[status]))
+        s_row.add_widget(text_label(status_label, size=14, color=TEXT))
+        status_card.add_widget(s_row)
+        win = compute_window(bottle)
+        if win:
+            status_card.add_widget(frise_block(win[0], win[1], win[2], win[3], STATUS_COLORS[status]))
+        content.add_widget(status_card)
 
-        status_lbl = Label(text=status_label, font_size=dp(14), bold=True,
-                            color=STATUS_COLORS[status], size_hint_y=None, height=dp(22),
-                            halign="left", valign="middle")
-        status_lbl.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        content.add_widget(status_lbl)
+        price_row = BoxLayout(size_hint_y=None, height=dp(64), spacing=dp(16), padding=[0, dp(12), 0, 0])
+        hairline_below(price_row)
 
-        price_row = BoxLayout(size_hint_y=None, height=dp(54), spacing=dp(24), padding=[0, dp(10), 0, 0])
+        def fig(value, caption, color=TEXT):
+            box = BoxLayout(orientation="vertical")
+            box.add_widget(text_label(value, size=22, serif=True, color=color, height=32))
+            box.add_widget(text_label(caption, size=12, color=TEXT_MUTED, height=16))
+            price_row.add_widget(box)
+
         if bottle.get("prix_paye"):
-            box = BoxLayout(orientation="vertical")
-            box.add_widget(Label(text=f'{bottle["prix_paye"]} EUR', bold=True, font_size=dp(18), color=ACCENT))
-            box.add_widget(Label(text="Paye", font_size=dp(10.5), color=TEXT_MUTED))
-            price_row.add_widget(box)
+            fig(fmt_money(bottle["prix_paye"]), "Payé")
         if bottle.get("prix_estime"):
-            box = BoxLayout(orientation="vertical")
-            box.add_widget(Label(text=f'{bottle["prix_estime"]} EUR', bold=True, font_size=dp(18),
-                                  color=STATUS_COLORS["wait"]))
-            box.add_widget(Label(text="Estime", font_size=dp(10.5), color=TEXT_MUTED))
-            price_row.add_widget(box)
+            fig(fmt_money(bottle["prix_estime"]), "Estimé")
         benefice = compute_benefice(bottle)
         if benefice is not None:
             sign = "+" if benefice >= 0 else ""
-            bcolor = STATUS_COLORS["now"] if benefice >= 0 else STATUS_COLORS["late"]
-            box = BoxLayout(orientation="vertical")
-            box.add_widget(Label(text=f'{sign}{benefice:g} EUR', bold=True, font_size=dp(18), color=bcolor))
-            box.add_widget(Label(text="Plus-value", font_size=dp(10.5), color=TEXT_MUTED))
-            price_row.add_widget(box)
+            fig(f'{sign}{benefice:g} €', "Plus-value",
+                STATUS_COLORS["now"] if benefice >= 0 else STATUS_COLORS["late"])
         content.add_widget(price_row)
 
         if bottle.get("note_ia"):
-            note_title = Label(text="Note du sommelier", bold=True, font_size=dp(13), color=ACCENT,
-                                size_hint_y=None, height=dp(22), halign="left", valign="middle")
-            note_title.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-            content.add_widget(note_title)
-            note_lbl = Label(text=bottle["note_ia"], font_size=dp(12.5), color=TEXT_DARK,
-                              size_hint_y=None, halign="left", valign="top")
-            note_lbl.bind(width=lambda w, v: setattr(w, "text_size", (v, None)))
-            note_lbl.bind(texture_size=lambda w, v: setattr(w, "height", v[1]))
-            content.add_widget(note_lbl)
+            content.add_widget(text_label("Note du sommelier", size=12, color=TEXT_MUTED, height=20))
+            content.add_widget(text_label(bottle["note_ia"], size=13, color=TEXT_2, wrap=True))
 
-        action_row = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8), padding=[0, dp(16), 0, 0])
+        action_row = BoxLayout(size_hint_y=None, height=dp(64), spacing=dp(8), padding=[0, dp(16), 0, 0])
         edit_btn = Factory.PrimaryButton(text="Modifier")
         edit_btn.bind(on_release=lambda *_: App.get_running_app().start_edit(bottle))
         action_row.add_widget(edit_btn)
-        share_btn = Factory.GhostButton(text="Partager")
+        share_btn = Factory.GhostButton(text="Partager", height=dp(48))
         share_btn.bind(on_release=lambda *_: share_bottle(bottle))
         action_row.add_widget(share_btn)
         content.add_widget(action_row)
@@ -848,6 +923,8 @@ class DetailScreen(Screen):
         scroll.add_widget(content)
         root.add_widget(scroll)
         self.add_widget(root)
+
+
 def export_cave_text(bottles):
     lines = ["Ma Cave - export", ""]
     for b in bottles:
@@ -855,7 +932,7 @@ def export_cave_text(bottles):
         lines.append(f'{b.get("nom","?")} {b.get("millesime","")} - {b.get("appellation","")}')
         lines.append(f'  {b.get("cepage","")} | {status_label}')
         if b.get("prix_paye") or b.get("prix_estime"):
-            lines.append(f'  Paye: {b.get("prix_paye","-")} EUR | Estime: {b.get("prix_estime","-")} EUR')
+            lines.append(f'  Payé : {b.get("prix_paye","-")} € | Estimé : {b.get("prix_estime","-")} €')
         lines.append("")
     return "\n".join(lines)
 
@@ -903,7 +980,7 @@ class WineApp(App):
 
         from kivy.uix.boxlayout import BoxLayout
         root_layout = BoxLayout(orientation="vertical")
-        self.tab_bar_container = BoxLayout(size_hint_y=None, height=dp(78))
+        self.tab_bar_container = BoxLayout(size_hint_y=None, height=dp(64))
 
         for scr in (self.splash_screen, self.home_screen, self.cave_screen,
                     self.scan_screen, self.profil_screen, self.detail_screen):
@@ -959,27 +1036,23 @@ class WineApp(App):
             self._show_crash_popup(traceback.format_exc())
 
     def _show_crash_popup(self, text):
-        from kivy.uix.label import Label
+        """Popup d'erreur de demarrage. v2 : couleurs de l'app."""
         from kivy.uix.scrollview import ScrollView
         from kivy.uix.boxlayout import BoxLayout
 
-        box = BoxLayout(orientation="vertical", padding=dp(10), spacing=dp(10))
-        lbl = Label(text=text, size_hint_y=None, font_size=dp(11), color=(0, 0, 0, 1),
-                    halign="left", valign="top")
-        lbl.bind(width=lambda w, v: setattr(w, "text_size", (v, None)))
-        lbl.bind(texture_size=lambda w, v: setattr(w, "height", v[1]))
+        box = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(12))
+        lbl = text_label(text, size=11, color=TEXT, wrap=True)
         sv = ScrollView()
         sv.add_widget(lbl)
         box.add_widget(sv)
-        popup = Popup(title="Erreur de demarrage", content=box, size_hint=(0.95, 0.9))
-        popup.open()
+        styled_popup("Erreur de démarrage", box, (0.95, 0.9)).open()
 
     def on_screen_change(self):
         if not hasattr(self, "tab_bar_container"):
             return
         try:
             hide = self.sm.current in ("detail", "splash")
-            self.tab_bar_container.height = 0 if hide else dp(78)
+            self.tab_bar_container.height = 0 if hide else dp(64)
             self.tab_bar_container.opacity = 0 if hide else 1
             self.tab_bar_container.disabled = hide
             self.rebuild_tab_bar()
@@ -999,12 +1072,13 @@ class WineApp(App):
         if self.tab_bar_container.height == 0:
             return
 
-        bar = BoxLayout(orientation="horizontal", padding=[0, dp(8), 0, 0])
-        with bar.canvas.before:
-            Color(1, 1, 1, 0.94)
-            bar_rect = Rectangle(pos=bar.pos, size=bar.size)
-        bar.bind(pos=lambda w, v: setattr(bar_rect, "pos", v),
-                 size=lambda w, v: setattr(bar_rect, "size", v))
+        bar = BoxLayout(orientation="horizontal", padding=[0, dp(8), 0, dp(4)])
+        paint_bg(bar, SURFACE)
+        with bar.canvas.after:
+            Color(*LINE)
+            bar_line = Rectangle(pos=(bar.x, bar.top - 1), size=(bar.width, 1))
+        bar.bind(pos=lambda w, v: setattr(bar_line, "pos", (w.x, w.top - 1)),
+                 size=lambda w, v: setattr(bar_line, "size", (w.width, 1)))
 
         current = self.sm.current
 
@@ -1021,63 +1095,56 @@ class WineApp(App):
                     if kind == "home":
                         Line(points=[x + s * 0.08, y + s * 0.42, x + s * 0.5, y + s * 0.88,
                                      x + s * 0.92, y + s * 0.42],
-                             width=dp(1.6), joint="round", cap="round")
-                        Line(rectangle=(x + s * 0.24, y + s * 0.08, s * 0.52, s * 0.42), width=dp(1.6))
+                             width=dp(1.5), joint="round", cap="round")
+                        Line(rectangle=(x + s * 0.24, y + s * 0.08, s * 0.52, s * 0.42), width=dp(1.5))
                     elif kind == "list":
                         for frac, wfrac in ((0.72, 0.7), (0.48, 0.7), (0.24, 0.45)):
                             Rectangle(pos=(x + s * 0.16, y + s * frac - dp(2)),
                                       size=(s * wfrac, dp(4)))
                     elif kind == "camera":
-                        Line(rectangle=(x + s * 0.08, y + s * 0.14, s * 0.84, s * 0.58), width=dp(1.6))
+                        Line(rectangle=(x + s * 0.08, y + s * 0.14, s * 0.84, s * 0.58), width=dp(1.5))
                         Rectangle(pos=(x + s * 0.34, y + s * 0.7), size=(s * 0.32, s * 0.14))
-                        Line(circle=(x + s * 0.5, y + s * 0.43, s * 0.16), width=dp(1.6))
+                        Line(circle=(x + s * 0.5, y + s * 0.43, s * 0.16), width=dp(1.5))
                     elif kind == "person":
-                        Line(circle=(x + s * 0.5, y + s * 0.7, s * 0.16), width=dp(1.6))
+                        Line(circle=(x + s * 0.5, y + s * 0.7, s * 0.16), width=dp(1.5))
                         Line(points=[
                             x + s * 0.18, y + s * 0.06,
                             x + s * 0.82, y + s * 0.06,
                             x + s * 0.66, y + s * 0.42,
                             x + s * 0.34, y + s * 0.42,
-                        ], width=dp(1.6), close=True, joint="round")
+                        ], width=dp(1.5), close=True, joint="round")
 
             w.bind(pos=redraw, size=redraw)
             redraw()
             return w
 
         def make_item(icon_kind, text, screen_name, is_scan=False):
+            """Onglet : icone + libelle, actif = bordeaux + petit trait. v2 : sans pastille."""
             active = current == screen_name
-            item = Factory.TabItem()
-            label_color = ACCENT if active else TEXT_MUTED
+            item = Factory.TabItem(spacing=dp(4))
+            tint = ACCENT if active else TEXT_MUTED
 
-            circle_size = dp(36)
-            icon_size = dp(18)
-            circle_color = ACCENT if active else CREAM_ALT
-            icon_color = (1, 1, 1, 1) if active else ACCENT
-
-            icon_holder = Widget(size_hint=(None, None), size=(circle_size, circle_size))
-            with icon_holder.canvas:
-                Color(*circle_color)
-                circ = RoundedRectangle(pos=icon_holder.pos, size=icon_holder.size,
-                                         radius=[circle_size / 2])
-            icon_holder.bind(pos=lambda w, v: setattr(circ, "pos", v),
-                              size=lambda w, v: setattr(circ, "size", v))
-            icon = draw_icon(icon_kind, icon_color, size=icon_size)
-            icon.pos = (icon_holder.center_x - icon.width / 2, icon_holder.center_y - icon.height / 2)
-            icon_holder.bind(pos=lambda w, *_: setattr(
-                icon, "pos", (w.center_x - icon.width / 2, w.center_y - icon.height / 2)))
-            icon_holder.add_widget(icon)
-
-            icon_wrap = BoxLayout(size_hint_y=None, height=dp(44))
+            icon_wrap = BoxLayout(size_hint_y=None, height=dp(24))
             icon_wrap.add_widget(Widget())
-            icon_wrap.add_widget(icon_holder)
+            icon_wrap.add_widget(draw_icon(icon_kind, tint, size=dp(22)))
             icon_wrap.add_widget(Widget())
-            icon_holder.size_hint_x = None
-            icon_holder.width = circle_size
             item.add_widget(icon_wrap)
 
-            label_lbl = Label(text=text, font_size=dp(10.5), bold=True, color=label_color,
-                               size_hint_y=None, height=dp(18))
-            item.add_widget(label_lbl)
+            item.add_widget(text_label(text, size=11, color=tint, height=16, halign="center"))
+
+            tick_row = BoxLayout(size_hint_y=None, height=dp(2))
+            tick_row.add_widget(Widget())
+            tick = Widget(size_hint=(None, 1), width=dp(16))
+            if active:
+                with tick.canvas:
+                    Color(*ACCENT)
+                    tick_rect = Rectangle(pos=tick.pos, size=tick.size)
+                tick.bind(pos=lambda w, v: setattr(tick_rect, "pos", v),
+                          size=lambda w, v: setattr(tick_rect, "size", v))
+            tick_row.add_widget(tick)
+            tick_row.add_widget(Widget())
+            item.add_widget(tick_row)
+
             if is_scan:
                 item.bind(on_release=lambda *_: self.open_scan_for_add())
             else:
@@ -1101,170 +1168,187 @@ class WineApp(App):
 
     # -- HOME -------------------------------------------------------
     def build_home_content(self):
+        """Accueil : photo + titre, repartition par type, 3 chiffres, 2 dernieres bouteilles.
+        v2 : refonte visuelle."""
         from kivy.uix.boxlayout import BoxLayout
-        from kivy.uix.label import Label
         from kivy.factory import Factory
 
         content = self.home_screen.ids.home_content
         content.clear_widgets()
         content.add_widget(Factory.PhotoStrip())
 
-        body = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(14),
-                          padding=[dp(20), dp(16), dp(20), dp(100)])
+        body = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(16),
+                         padding=[dp(20), dp(24), dp(20), dp(100)])
         body.bind(minimum_height=body.setter("height"))
 
-        title = Label(text="Ma Cave", bold=True, font_size=dp(28), color=ACCENT_DARK,
-                       size_hint_y=None, height=dp(36), halign="left", valign="middle")
-        title.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        body.add_widget(title)
-
-        # profile card
         profile_card = Factory.RoundCard(orientation="vertical", size_hint_y=None,
-                                          height=dp(96), padding=dp(14), spacing=dp(8))
-        p_title = Label(text="Profil de la cave", bold=True, font_size=dp(13), color=ACCENT,
-                         size_hint_y=None, height=dp(18), halign="left", valign="middle")
-        p_title.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        profile_card.add_widget(p_title)
+                                         height=dp(88), padding=dp(16), spacing=dp(8))
+        profile_card.add_widget(text_label("Répartition", size=12, color=TEXT_MUTED, height=16))
 
         breakdown = compute_type_breakdown(self.bottles) if self.bottles else []
-        bar_row = BoxLayout(size_hint_y=None, height=dp(10), spacing=dp(2))
+        bar_row = BoxLayout(size_hint_y=None, height=dp(8), spacing=dp(2))
         for t, count, pct in breakdown:
             seg = Widget()
             seg.size_hint_x = max(pct, 4) / 100
             with seg.canvas:
                 Color(*TYPE_COLORS.get(t, (0.5, 0.5, 0.5, 1)))
-                rect = RoundedRectangle(pos=seg.pos, size=seg.size, radius=[dp(5)])
+                rect = RoundedRectangle(pos=seg.pos, size=seg.size, radius=[dp(4)])
             seg.bind(pos=lambda w, v, r=rect: setattr(r, "pos", v),
                      size=lambda w, v, r=rect: setattr(r, "size", v))
             bar_row.add_widget(seg)
+        if not breakdown:
+            paint_bg(bar_row, LINE, radius=4)
         profile_card.add_widget(bar_row)
 
-        legend = BoxLayout(size_hint_y=None, height=dp(18), spacing=dp(10))
+        legend = BoxLayout(size_hint_y=None, height=dp(16), spacing=dp(12))
         for t, count, pct in breakdown[:4]:
-            legend.add_widget(Label(text=f"{t} {pct}%", font_size=dp(11), color=TEXT_MUTED))
+            legend.add_widget(text_label(f"{TYPE_DISPLAY.get(t, t)} {pct} %", size=12, color=TEXT_2))
         profile_card.add_widget(legend)
         body.add_widget(profile_card)
 
-        # stat cards
         total = len(self.bottles)
         ready = sum(1 for b in self.bottles if compute_status(b)[0] == "now")
         late = sum(1 for b in self.bottles if compute_status(b)[0] == "late")
 
-        stats_row = BoxLayout(size_hint_y=None, height=dp(76), spacing=dp(10))
+        stats_row = BoxLayout(size_hint_y=None, height=dp(64), spacing=dp(12))
 
-        def stat_card(value, label_text, color):
-            card = Factory.StatCard(orientation="vertical", padding=dp(10))
-            val_lbl = Label(text=str(value), bold=True, font_size=dp(22), color=color)
-            card.add_widget(val_lbl)
-            card.add_widget(Label(text=label_text, font_size=dp(11), color=TEXT_MUTED))
-            return card
+        def stat(value, label_text):
+            box = BoxLayout(orientation="vertical", padding=[0, dp(8), 0, 0])
+            hairline_below(box, top=True)
+            box.add_widget(text_label(str(value), size=28, serif=True, height=36))
+            box.add_widget(text_label(label_text, size=12, color=TEXT_MUTED, height=16))
+            return box
 
-        stats_row.add_widget(stat_card(total, "Bouteilles", ACCENT))
-        stats_row.add_widget(stat_card(ready, "A boire", STATUS_COLORS["now"]))
-        stats_row.add_widget(stat_card(late, "Passees", STATUS_COLORS["late"]))
+        stats_row.add_widget(stat(total, "Bouteilles"))
+        stats_row.add_widget(stat(ready, "À boire"))
+        stats_row.add_widget(stat(late, "Passées"))
         body.add_widget(stats_row)
 
-        # recent bottles
-        recent_title = Label(text="Recemment ajoutees", bold=True, font_size=dp(15), color=ACCENT,
-                              size_hint_y=None, height=dp(24), halign="left", valign="middle")
-        recent_title.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        body.add_widget(recent_title)
+        body.add_widget(text_label("Récemment ajoutées", size=12, color=TEXT_MUTED, height=16))
 
         if not self.bottles:
-            empty = Label(text="Aucune bouteille pour l'instant.", size_hint_y=None,
-                           height=dp(40), color=TEXT_MUTED)
-            body.add_widget(empty)
+            body.add_widget(text_label("Aucune bouteille pour l'instant", size=13,
+                                       color=TEXT_MUTED, height=40))
         else:
+            rows = BoxLayout(orientation="vertical", size_hint_y=None)
+            rows.bind(minimum_height=rows.setter("height"))
             for bottle in self.bottles[:2]:
-                body.add_widget(self._build_compact_row(bottle))
+                rows.add_widget(self._build_compact_row(bottle))
+            body.add_widget(rows)
 
         content.add_widget(body)
 
-    def _build_compact_row(self, bottle):
+    def _bottle_row(self, bottle, deletable):
+        """Ligne de bouteille : vignette, nom, statut, meta, prix, frise de garde.
+        Commune a l'accueil et a la liste. v2 : creation (fusionne les 2 anciennes cartes)."""
         from kivy.uix.boxlayout import BoxLayout
-        from kivy.uix.label import Label
         from kivy.uix.image import Image as KivyImage
         from kivy.factory import Factory
 
         status, status_label = compute_status(bottle)
-        row = Factory.CardButton(orientation="horizontal", size_hint_y=None, height=dp(66),
-                                  padding=dp(10), spacing=dp(10))
+        win = compute_window(bottle)
+        row = Factory.CardButton(orientation="horizontal", size_hint_y=None,
+                                 height=dp(100) if win else dp(64),
+                                 padding=[0, dp(12), 0, dp(12)], spacing=dp(12))
         row.bind(on_release=lambda *_: self.open_detail(bottle))
-        with row.canvas.before:
-            Color(1, 1, 1, 1)
-            row_rect = RoundedRectangle(pos=row.pos, size=row.size, radius=[dp(14)])
-        row.bind(pos=lambda w, v: setattr(row_rect, "pos", v),
-                 size=lambda w, v: setattr(row_rect, "size", v))
+        hairline_below(row)
 
         photo_path = bottle.get("photo_path")
         has_photo = photo_path and os.path.exists(photo_path)
-        thumb = Factory.ClipBox(size_hint_x=None, width=dp(38))
+        thumb = Factory.ClipBox(size_hint=(None, None), size=(dp(36), dp(40)))
+        paint_bg(thumb, TYPE_COLORS.get(bottle.get("type") or "Autre", (0.5, 0.5, 0.5, 1)), radius=6)
         if has_photo:
-            with thumb.canvas.before:
-                Color(1, 1, 1, 1)
-                thumb_bg = RoundedRectangle(pos=thumb.pos, size=thumb.size, radius=[dp(6)])
-            thumb.bind(pos=lambda w, v: setattr(thumb_bg, "pos", v),
-                       size=lambda w, v: setattr(thumb_bg, "size", v))
-            img = KivyImage(source=photo_path, allow_stretch=True, keep_ratio=False)
-            thumb.add_widget(img)
-        else:
-            with thumb.canvas.before:
-                Color(*TYPE_COLORS.get(bottle.get("type") or "Autre", (0.5, 0.5, 0.5, 1)))
-                sw_rect = RoundedRectangle(pos=thumb.pos, size=thumb.size, radius=[dp(6)])
-            thumb.bind(pos=lambda w, v: setattr(sw_rect, "pos", v),
-                       size=lambda w, v: setattr(sw_rect, "size", v))
-        row.add_widget(thumb)
+            thumb.add_widget(KivyImage(source=photo_path, allow_stretch=True, keep_ratio=False))
+        thumb_col = BoxLayout(orientation="vertical", size_hint_x=None, width=dp(36))
+        thumb_col.add_widget(thumb)
+        thumb_col.add_widget(Widget())
+        row.add_widget(thumb_col)
 
-        info = BoxLayout(orientation="vertical")
-        name_lbl = Label(text=bottle.get("nom", "?"), bold=True, font_size=dp(14), color=TEXT_DARK,
-                          halign="left", valign="middle", shorten=True, shorten_from="right")
-        name_lbl.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        info.add_widget(name_lbl)
-        meta = f'{bottle.get("appellation","")} · {bottle.get("millesime","")}'
-        meta_lbl = Label(text=meta, font_size=dp(11.5), color=TEXT_MUTED,
-                          halign="left", valign="middle", shorten=True, shorten_from="right")
-        meta_lbl.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        info.add_widget(meta_lbl)
+        info = BoxLayout(orientation="vertical", spacing=dp(4))
+        top_row = BoxLayout(size_hint_y=None, height=dp(20), spacing=dp(8))
+        top_row.add_widget(text_label(bottle.get("nom", "?"), size=15, color=TEXT, shorten=True))
+        st_box = BoxLayout(size_hint_x=None, width=dp(88), spacing=dp(6))
+        dot_col = BoxLayout(orientation="vertical", size_hint_x=None, width=dp(8))
+        dot_col.add_widget(Widget())
+        dot_col.add_widget(status_dot(STATUS_COLORS[status]))
+        dot_col.add_widget(Widget())
+        st_box.add_widget(dot_col)
+        st_box.add_widget(text_label(STATUS_SHORT[status], size=12, color=TEXT_2))
+        top_row.add_widget(st_box)
+        info.add_widget(top_row)
+
+        meta_parts = [bottle.get("appellation", ""), bottle.get("millesime", "")]
+        meta = " · ".join(str(p) for p in meta_parts if p)
+        benefice = compute_benefice(bottle)
+        price_color = TEXT_MUTED
+        if benefice is not None:
+            price_txt = f'{"+" if benefice >= 0 else ""}{benefice:g} €'
+            price_color = STATUS_COLORS["now"] if benefice >= 0 else STATUS_COLORS["late"]
+        elif bottle.get("prix_estime"):
+            price_txt = fmt_money(bottle["prix_estime"])
+        elif bottle.get("prix_paye"):
+            price_txt = fmt_money(bottle["prix_paye"])
+        else:
+            price_txt = ""
+        meta_row = BoxLayout(size_hint_y=None, height=dp(16), spacing=dp(8))
+        meta_row.add_widget(text_label(meta, size=12, color=TEXT_MUTED, shorten=True))
+        if price_txt:
+            meta_row.add_widget(text_label(price_txt, size=12, color=price_color, halign="right",
+                                           height=None))
+            meta_row.children[0].size_hint_x = None
+            meta_row.children[0].width = dp(72)
+        info.add_widget(meta_row)
+
+        if win:
+            info.add_widget(frise_block(win[0], win[1], win[2], win[3], STATUS_COLORS[status]))
         row.add_widget(info)
 
-        badge = Label(text=STATUS_SHORT[status], font_size=dp(10), bold=True, color=(1, 1, 1, 1),
-                      size_hint=(None, None), size=(dp(64), dp(22)))
-        with badge.canvas.before:
-            Color(*STATUS_COLORS[status])
-            badge_rect = RoundedRectangle(pos=badge.pos, size=badge.size, radius=[dp(8)])
-        badge.bind(pos=lambda w, v: setattr(badge_rect, "pos", v),
-                   size=lambda w, v: setattr(badge_rect, "size", v))
-        row.add_widget(badge)
+        if deletable:
+            del_btn = Button(text="×", size_hint=(None, None), size=(dp(32), dp(32)),
+                             background_normal='', background_down='', background_color=(0, 0, 0, 0),
+                             color=TEXT_MUTED, font_size=dp(20))
+            del_btn.bind(on_release=lambda *_: self.remove_bottle(bottle))
+            del_col = BoxLayout(orientation="vertical", size_hint_x=None, width=dp(32))
+            del_col.add_widget(del_btn)
+            del_col.add_widget(Widget())
+            row.add_widget(del_col)
         return row
+
+    def _build_compact_row(self, bottle):
+        """Ligne accueil (sans suppression). v2 : delegue a _bottle_row."""
+        return self._bottle_row(bottle, deletable=False)
 
     # -- CAVE (list, search, sort) ------------------------------------
     def build_cave_content(self):
+        """Ecran Ma cave : titre, recherche, tri, liste. v2 : refonte visuelle."""
         from kivy.uix.boxlayout import BoxLayout
-        from kivy.uix.label import Label
         from kivy.factory import Factory
 
         content = self.cave_screen.ids.cave_content
         content.clear_widgets()
 
-        section = Label(text=f"Ma cave ({len(self.bottles)})", bold=True, font_size=dp(24),
-                         color=ACCENT_DARK, size_hint_y=None, height=dp(34),
-                         halign="left", valign="middle")
-        section.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        content.add_widget(section)
+        head = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
+        head.add_widget(text_label("Ma cave", size=28, serif=True))
+        head.add_widget(text_label(str(len(self.bottles)), size=14, color=TEXT_MUTED,
+                                   halign="right"))
+        head.children[0].size_hint_x = None
+        head.children[0].width = dp(48)
+        content.add_widget(head)
 
-        search_row = BoxLayout(size_hint_y=None, height=dp(44), spacing=dp(8))
-        search_input = Factory.StyledInput(hint_text="Rechercher (nom, cepage, region)...",
-                                            text=self.search_query)
+        search_row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        search_input = Factory.StyledInput(hint_text="Rechercher", text=self.search_query)
         search_input.bind(text=lambda w, v: self._on_search_change(v))
         search_row.add_widget(search_input)
-        sort_spinner = Spinner(text=self.sort_mode, values=["Statut", "Nom", "Prix", "Millesime"],
-                                size_hint_x=None, width=dp(110), background_color=(1, 1, 1, 1),
-                                color=TEXT_DARK)
+        sort_spinner = Spinner(text=self.sort_mode, values=["Statut", "Nom", "Prix", "Millésime"],
+                               size_hint_x=None, width=dp(112), background_normal='',
+                               background_down='', background_color=(0, 0, 0, 0), color=TEXT,
+                               font_size=dp(13))
+        paint_bg(sort_spinner, SURFACE, radius=10, line=True)
         sort_spinner.bind(text=lambda w, v: self._on_sort_change(v))
         search_row.add_widget(sort_spinner)
         content.add_widget(search_row)
 
-        self.list_container = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(12))
+        self.list_container = BoxLayout(orientation="vertical", size_hint_y=None)
         self.list_container.bind(minimum_height=self.list_container.setter("height"))
         content.add_widget(self.list_container)
 
@@ -1279,116 +1363,25 @@ class WineApp(App):
         self.refresh_list()
 
     def refresh_list(self):
-        from kivy.uix.label import Label
-
+        """Reconstruit la liste filtree/triee. v2 : textes accentues, sans point final."""
         self.list_container.clear_widgets()
         filtered = [b for b in self.bottles if matches_search(b, self.search_query)]
         ordered = sort_bottles(filtered, self.sort_mode)
 
         if not self.bottles:
-            empty = Label(text="Aucune bouteille pour l'instant.", size_hint_y=None,
-                           height=dp(60), color=TEXT_MUTED)
-            self.list_container.add_widget(empty)
+            self.list_container.add_widget(text_label("Aucune bouteille pour l'instant", size=13,
+                                                      color=TEXT_MUTED, height=64))
             return
         if not ordered:
-            empty = Label(text="Aucun resultat pour cette recherche.", size_hint_y=None,
-                           height=dp(60), color=TEXT_MUTED)
-            self.list_container.add_widget(empty)
+            self.list_container.add_widget(text_label("Aucun résultat", size=13,
+                                                      color=TEXT_MUTED, height=64))
             return
         for bottle in ordered:
             self.list_container.add_widget(self.build_bottle_card(bottle))
 
     def build_bottle_card(self, bottle):
-        from kivy.uix.boxlayout import BoxLayout
-        from kivy.uix.label import Label
-        from kivy.uix.image import Image as KivyImage
-        from kivy.factory import Factory
-
-        status, status_label = compute_status(bottle)
-
-        outer = Factory.CardButton(orientation="horizontal", size_hint_y=None, height=dp(78),
-                                    padding=dp(10), spacing=dp(10))
-        outer.bind(on_release=lambda *_: self.open_detail(bottle))
-        with outer.canvas.before:
-            Color(1, 1, 1, 1)
-            outer_rect = RoundedRectangle(pos=outer.pos, size=outer.size, radius=[dp(14)])
-        outer.bind(pos=lambda w, v: setattr(outer_rect, "pos", v),
-                   size=lambda w, v: setattr(outer_rect, "size", v))
-
-        photo_path = bottle.get("photo_path")
-        has_photo = photo_path and os.path.exists(photo_path)
-        thumb = Factory.ClipBox(size_hint_x=None, width=dp(40))
-        if has_photo:
-            with thumb.canvas.before:
-                Color(1, 1, 1, 1)
-                thumb_bg = RoundedRectangle(pos=thumb.pos, size=thumb.size, radius=[dp(6)])
-            thumb.bind(pos=lambda w, v: setattr(thumb_bg, "pos", v),
-                       size=lambda w, v: setattr(thumb_bg, "size", v))
-            img = KivyImage(source=photo_path, allow_stretch=True, keep_ratio=False)
-            thumb.add_widget(img)
-        else:
-            with thumb.canvas.before:
-                Color(*TYPE_COLORS.get(bottle.get("type") or "Autre", (0.5, 0.5, 0.5, 1)))
-                sw_rect = RoundedRectangle(pos=thumb.pos, size=thumb.size, radius=[dp(6)])
-            thumb.bind(pos=lambda w, v: setattr(sw_rect, "pos", v),
-                    size=lambda w, v: setattr(sw_rect, "size", v))
-        outer.add_widget(thumb)
-
-        info = BoxLayout(orientation="vertical", spacing=dp(3))
-        top_row = BoxLayout(size_hint_y=None, height=dp(20))
-        name_lbl = Label(text=bottle.get("nom", "?"), font_size=dp(14), bold=True, color=TEXT_DARK,
-                          halign="left", valign="middle", shorten=True, shorten_from="right")
-        name_lbl.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        top_row.add_widget(name_lbl)
-        year_lbl = Label(text=bottle.get("millesime", "") or "-", font_size=dp(14), bold=True,
-                          color=ACCENT, size_hint_x=None, width=dp(46), halign="right", valign="middle")
-        year_lbl.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        top_row.add_widget(year_lbl)
-        info.add_widget(top_row)
-
-        meta = f'{bottle.get("appellation","")}  ·  {bottle.get("cepage","")}'
-        meta_lbl = Label(text=meta, font_size=dp(11.5), color=TEXT_MUTED, size_hint_y=None, height=dp(16),
-                          halign="left", valign="middle", shorten=True, shorten_from="right")
-        meta_lbl.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        info.add_widget(meta_lbl)
-
-        bottom_row = BoxLayout(size_hint_y=None, height=dp(22), spacing=dp(8))
-        badge = Label(text=STATUS_SHORT[status], font_size=dp(10), bold=True, color=(1, 1, 1, 1),
-                      size_hint=(None, None), size=(dp(66), dp(20)))
-        with badge.canvas.before:
-            Color(*STATUS_COLORS[status])
-            badge_rect = RoundedRectangle(pos=badge.pos, size=badge.size, radius=[dp(8)])
-        badge.bind(pos=lambda w, v: setattr(badge_rect, "pos", v),
-                   size=lambda w, v: setattr(badge_rect, "size", v))
-        bottom_row.add_widget(badge)
-        bottom_row.add_widget(BoxLayout())
-
-        benefice = compute_benefice(bottle)
-        if benefice is not None:
-            sign = "+" if benefice >= 0 else ""
-            price_color = STATUS_COLORS["now"] if benefice >= 0 else STATUS_COLORS["late"]
-            price_txt = f"{sign}{benefice:g} EUR"
-        elif bottle.get("prix_estime"):
-            price_color = TEXT_MUTED
-            price_txt = f'{bottle["prix_estime"]} EUR'
-        elif bottle.get("prix_paye"):
-            price_color = TEXT_MUTED
-            price_txt = f'{bottle["prix_paye"]} EUR'
-        else:
-            price_color = TEXT_MUTED
-            price_txt = ""
-        price_lbl = Label(text=price_txt, font_size=dp(12.5), bold=True, color=price_color,
-                           size_hint_x=None, halign="right", valign="middle")
-        price_lbl.bind(texture_size=lambda w, v: setattr(w, "width", v[0]))
-        bottom_row.add_widget(price_lbl)
-        info.add_widget(bottom_row)
-
-        outer.add_widget(info)
-        del_btn = Factory.GhostButton(text="X", size_hint=(None, None), size=(dp(26), dp(26)),
-                                       font_size=dp(11))
-        del_btn.bind(on_release=lambda *_: self.remove_bottle(bottle))
-        outer.add_widget(del_btn)
-        return outer
+        """Ligne de la liste (avec suppression). v2 : delegue a _bottle_row."""
+        return self._bottle_row(bottle, deletable=True)
 
     def open_detail(self, bottle):
         self.detail_screen.show_bottle(bottle)
@@ -1418,22 +1411,19 @@ class WineApp(App):
         content.clear_widgets()
         is_edit = self.editing_bottle is not None
 
-        title_text = "Modifier la bouteille" if is_edit else "Scanner une etiquette"
-        title = Label(text=title_text, bold=True, font_size=dp(24), color=ACCENT_DARK,
-                       size_hint_y=None, height=dp(32), halign="left", valign="middle")
-        title.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        content.add_widget(title)
+        title_text = "Modifier la bouteille" if is_edit else "Scanner une étiquette"
+        content.add_widget(text_label(title_text, size=28, serif=True, height=40))
 
         photo_card = Factory.RoundCard(orientation="vertical", size_hint_y=None,
-                                        padding=dp(14), spacing=dp(10))
+                                        padding=dp(16), spacing=dp(12))
         photo_card.bind(minimum_height=photo_card.setter("height"))
 
-        side_row = BoxLayout(size_hint_y=None, height=dp(36), spacing=dp(6))
+        side_row = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
 
         def side_btn(label_text, side_value):
             active = self.photo_side == side_value
             btn = Factory.PrimaryButton(text=label_text) if active else Factory.GhostButton(text=label_text)
-            btn.height = dp(36)
+            btn.height = dp(40)
             btn.bind(on_release=lambda *_: self._set_photo_side(side_value))
             return btn
 
@@ -1442,39 +1432,35 @@ class WineApp(App):
         photo_card.add_widget(side_row)
 
         current_photo = self.pending_photo_back if self.photo_side == "Verso" else self.pending_photo
-        drop_zone = Factory.ClipBox(size_hint_y=None, height=dp(190))
-        with drop_zone.canvas.before:
-            Color(0.973, 0.953, 0.922, 1)
-            dz_rect = RoundedRectangle(pos=drop_zone.pos, size=drop_zone.size, radius=[dp(12)])
-        drop_zone.bind(pos=lambda w, v: setattr(dz_rect, "pos", v),
-                        size=lambda w, v: setattr(dz_rect, "size", v))
+        drop_zone = Factory.ClipBox(size_hint_y=None, height=dp(192))
+        paint_bg(drop_zone, BG, radius=10)
         if current_photo and os.path.exists(current_photo):
             from kivy.uix.image import Image as KivyImage
             img = KivyImage(source=current_photo, allow_stretch=True, keep_ratio=True)
             drop_zone.add_widget(img)
         else:
             placeholder = BoxLayout(orientation="vertical")
-            placeholder.add_widget(Label(text="Aucune photo pour l'instant", font_size=dp(12.5),
-                                          color=TEXT_MUTED))
+            placeholder.add_widget(text_label("Aucune photo pour l'instant", size=13,
+                                              color=TEXT_MUTED, halign="center"))
             drop_zone.add_widget(placeholder)
         photo_card.add_widget(drop_zone)
 
-        photo_row = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
+        photo_row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
         camera_btn = Factory.PrimaryButton(text="Prendre une photo")
         camera_btn.bind(on_release=lambda *_: self.take_photo())
         photo_row.add_widget(camera_btn)
-        gallery_btn = Factory.GhostButton(text="Galerie", size_hint_x=None, width=dp(90))
-        gallery_btn.height = dp(46)
+        gallery_btn = Factory.GhostButton(text="Galerie", size_hint_x=None, width=dp(96))
+        gallery_btn.height = dp(48)
         gallery_btn.bind(on_release=lambda *_: self.pick_photo())
         photo_row.add_widget(gallery_btn)
         photo_card.add_widget(photo_row)
 
-        self.photo_status_label = Label(text=self._photo_status_text(), size_hint_y=None,
-                                         height=dp(18), font_size=dp(11.5), color=TEXT_MUTED)
+        self.photo_status_label = text_label(self._photo_status_text(), size=12,
+                                             color=TEXT_MUTED, height=16)
         photo_card.add_widget(self.photo_status_label)
 
         if is_edit:
-            analyze_btn = Factory.PrimaryButton(text="Analyser l'etiquette")
+            analyze_btn = Factory.PrimaryButton(text="Analyser l'étiquette")
             analyze_btn.bind(on_release=lambda *_: self.analyze_photo())
             photo_card.add_widget(analyze_btn)
 
@@ -1483,56 +1469,53 @@ class WineApp(App):
         show_preview = (not is_edit) and self.analysis_result
         self.inputs = {}
 
-        type_label = Label(text="Type de vin", font_size=dp(12), color=TEXT_MUTED,
-                            size_hint_y=None, height=dp(16), halign="left", valign="middle")
-        type_label.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        content.add_widget(type_label)
+        content.add_widget(text_label("Type de vin", size=12, color=TEXT_MUTED, height=16))
         self.type_spinner = Spinner(text="Rouge", values=TYPE_OPTIONS, size_hint_y=None,
-                                     height=dp(44), background_color=(1, 1, 1, 1), color=TEXT_DARK)
+                                     height=dp(48), background_normal='', background_down='',
+                                     background_color=(0, 0, 0, 0), color=TEXT, font_size=dp(14))
+        paint_bg(self.type_spinner, SURFACE, radius=10, line=True)
         content.add_widget(self.type_spinner)
 
         if show_preview:
             preview_card = Factory.RoundCard(orientation="vertical", size_hint_y=None,
-                                              padding=dp(14), spacing=dp(3))
+                                              padding=dp(16), spacing=dp(4))
             preview_card.bind(minimum_height=preview_card.setter("height"))
-            preview_title = Label(text="Apercu de l'analyse", bold=True, font_size=dp(13), color=ACCENT,
-                                   size_hint_y=None, height=dp(20), halign="left", valign="middle")
-            preview_title.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-            preview_card.add_widget(preview_title)
+            preview_card.add_widget(text_label("Aperçu de l'analyse", size=12, color=TEXT_MUTED,
+                                               height=20))
             self.build_analysis_preview(preview_card)
             content.add_widget(preview_card)
 
-            prix_paye_input = Factory.StyledInput(hint_text="Prix paye (EUR)")
+            prix_paye_input = Factory.StyledInput(hint_text="Prix payé (€)")
             self.inputs["prix_paye"] = prix_paye_input
             content.add_widget(prix_paye_input)
         else:
             form_card = Factory.RoundCard(orientation="vertical", size_hint_y=None,
-                                           padding=dp(14), spacing=dp(8))
+                                           padding=dp(16), spacing=dp(8))
             form_card.bind(minimum_height=form_card.setter("height"))
 
             for key, hint in [
                 ("nom", "Nom du vin / domaine"),
                 ("appellation", "Appellation"),
-                ("millesime", "Millesime"),
-                ("cepage", "Cepage"),
-                ("region", "Region"),
+                ("millesime", "Millésime"),
+                ("cepage", "Cépage"),
+                ("region", "Région"),
                 ("garde_min", "Garde min (ans)"),
                 ("garde_max", "Garde max (ans)"),
-                ("prix_paye", "Prix paye (EUR)"),
-                ("prix_estime", "Prix estime (EUR)"),
+                ("prix_paye", "Prix payé (€)"),
+                ("prix_estime", "Prix estimé (€)"),
             ]:
                 ti = Factory.StyledInput(hint_text=hint)
                 self.inputs[key] = ti
                 form_card.add_widget(ti)
             content.add_widget(form_card)
 
-        save_row = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
-        save_text = "Enregistrer les modifications" if is_edit else "Ajouter a la cave"
+        save_row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        save_text = "Enregistrer les modifications" if is_edit else "Ajouter à la cave"
         add_btn = Factory.PrimaryButton(text=save_text)
         add_btn.bind(on_release=lambda *_: self.add_bottle())
         save_row.add_widget(add_btn)
-        cancel_btn = Factory.GhostButton(text="Annuler", size_hint_x=None, width=dp(90))
-        cancel_btn.height = dp(46)
+        cancel_btn = Factory.GhostButton(text="Annuler", size_hint_x=None, width=dp(96))
+        cancel_btn.height = dp(48)
         cancel_btn.bind(on_release=lambda *_: self.cancel_form())
         save_row.add_widget(cancel_btn)
         content.add_widget(save_row)
@@ -1547,43 +1530,31 @@ class WineApp(App):
         self.build_scan_content()
 
     def build_analysis_preview(self, container):
-        from kivy.uix.label import Label
-
+        """Resume de l'analyse IA dans la carte d'apercu. v2 : refonte visuelle."""
         a = self.analysis_result
 
         def row(label_text, value):
             if not value:
                 return
-            lbl = Label(text=f"{label_text} : {value}", font_size=dp(12.5), color=TEXT_DARK,
-                        size_hint_y=None, height=dp(20), halign="left", valign="middle")
-            lbl.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-            container.add_widget(lbl)
+            container.add_widget(text_label(f"{label_text} : {value}", size=13, color=TEXT_2,
+                                            height=20))
 
-        name_lbl = Label(text=str(a.get("nom") or "?"), bold=True, font_size=dp(17), color=TEXT_DARK,
-                          size_hint_y=None, height=dp(26), halign="left", valign="middle")
-        name_lbl.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        container.add_widget(name_lbl)
-
+        container.add_widget(text_label(str(a.get("nom") or "?"), size=20, serif=True, height=32))
         row("Appellation", a.get("appellation"))
-        row("Millesime", a.get("millesime"))
-        row("Cepage", a.get("cepage"))
-        row("Region", a.get("region"))
+        row("Millésime", a.get("millesime"))
+        row("Cépage", a.get("cepage"))
+        row("Région", a.get("region"))
         if a.get("garde_min") or a.get("garde_max"):
             row("Garde", f'{a.get("garde_min") or "?"}-{a.get("garde_max") or "?"} ans')
         if a.get("prix_estime"):
-            row("Prix estime", f'{a["prix_estime"]} EUR')
-
+            row("Prix estimé", fmt_money(a["prix_estime"]))
         if a.get("note_ia"):
-            note_lbl = Label(text=str(a["note_ia"]), font_size=dp(11.5), color=TEXT_MUTED,
-                              size_hint_y=None, halign="left", valign="top")
-            note_lbl.bind(width=lambda w, v: setattr(w, "text_size", (v, None)))
-            note_lbl.bind(texture_size=lambda w, v: setattr(w, "height", v[1]))
-            container.add_widget(note_lbl)
+            container.add_widget(text_label(str(a["note_ia"]), size=12, color=TEXT_MUTED, wrap=True))
 
     def _photo_status_text(self):
-        front = "pret" if self.pending_photo and os.path.exists(self.pending_photo) else "manquant"
-        back = "pret" if self.pending_photo_back and os.path.exists(self.pending_photo_back) else "aucun"
-        return f"Recto: {front}  ·  Verso: {back}"
+        front = "prêt" if self.pending_photo and os.path.exists(self.pending_photo) else "manquant"
+        back = "prêt" if self.pending_photo_back and os.path.exists(self.pending_photo_back) else "aucun"
+        return f"Recto : {front}  ·  Verso : {back}"
 
     def start_edit(self, bottle):
         self.editing_bottle = bottle
@@ -1764,109 +1735,103 @@ class WineApp(App):
 
     # -- PROFIL -------------------------------------------------------
     def build_profil_content(self):
+        """Profil : carte identite, reglages (cle API, unite, export). v2 : refonte visuelle."""
         from kivy.uix.boxlayout import BoxLayout
-        from kivy.uix.label import Label
         from kivy.factory import Factory
 
         content = self.profil_screen.ids.profil_content
         content.clear_widgets()
 
-        title = Label(text="Profil", bold=True, font_size=dp(24), color=ACCENT_DARK,
-                       size_hint_y=None, height=dp(32), halign="left", valign="middle")
-        title.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        content.add_widget(title)
+        content.add_widget(text_label("Profil", size=28, serif=True, height=40))
 
         user_card = Factory.RoundCard(orientation="horizontal", size_hint_y=None,
-                                       height=dp(76), padding=dp(14), spacing=dp(14))
-        avatar = Widget(size_hint_x=None, width=dp(52))
+                                      height=dp(80), padding=dp(16), spacing=dp(16))
+        avatar = Widget(size_hint=(None, None), size=(dp(48), dp(48)))
         with avatar.canvas:
             Color(*ACCENT)
-            av_rect = RoundedRectangle(pos=avatar.pos, size=avatar.size, radius=[dp(26)])
+            av_rect = RoundedRectangle(pos=avatar.pos, size=avatar.size, radius=[dp(24)])
         avatar.bind(pos=lambda w, v: setattr(av_rect, "pos", v),
                     size=lambda w, v: setattr(av_rect, "size", v))
-        av_label = Label(text="MC", bold=True, font_size=dp(16), color=(1, 1, 1, 1),
-                          pos=avatar.pos, size=avatar.size)
+        av_label = text_label("MC", size=16, serif=True, color=ON_ACCENT, halign="center")
+        av_label.pos = avatar.pos
+        av_label.size = avatar.size
         avatar.bind(pos=lambda w, v: setattr(av_label, "pos", v),
                     size=lambda w, v: setattr(av_label, "size", v))
         avatar.add_widget(av_label)
         user_card.add_widget(avatar)
         user_info = BoxLayout(orientation="vertical")
-        user_info.add_widget(Label(text="Ma Cave", bold=True, font_size=dp(16), color=TEXT_DARK,
-                                    halign="left", valign="middle"))
-        user_info.add_widget(Label(text=f"{len(self.bottles)} bouteilles suivies", font_size=dp(12),
-                                    color=TEXT_MUTED, halign="left", valign="middle"))
+        user_info.add_widget(text_label("Ma Cave", size=18, serif=True))
+        count = len(self.bottles)
+        user_info.add_widget(text_label(f"{count} bouteille{'s' if count > 1 else ''} suivie{'s' if count > 1 else ''}",
+                                        size=12, color=TEXT_MUTED))
         user_card.add_widget(user_info)
         content.add_widget(user_card)
 
-        settings_title = Label(text="Reglages", bold=True, font_size=dp(13), color=ACCENT,
-                                size_hint_y=None, height=dp(20), halign="left", valign="middle")
-        settings_title.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
-        content.add_widget(settings_title)
+        content.add_widget(text_label("Réglages", size=12, color=TEXT_MUTED, height=16))
 
-        settings_card = Factory.RoundCard(orientation="vertical", size_hint_y=None,
-                                           height=dp(3 * 50), padding=0)
+        settings_box = BoxLayout(orientation="vertical", size_hint_y=None, height=dp(3 * 56))
 
         def setting_row(label_text, value_text, value_color, on_press=None):
-            row = Factory.CardButton(orientation="horizontal", size_hint_y=None, height=dp(50),
-                                      padding=[dp(16), 0])
-            row.add_widget(Label(text=label_text, font_size=dp(13.5), color=TEXT_DARK,
-                                  halign="left", valign="middle"))
-            val_lbl = Label(text=value_text, font_size=dp(12), bold=True, color=value_color,
-                            size_hint_x=None, width=dp(110), halign="right", valign="middle")
-            val_lbl.bind(size=lambda w, *_: setattr(w, "text_size", w.size))
+            row = Factory.CardButton(orientation="horizontal", size_hint_y=None, height=dp(56),
+                                     padding=[0, 0])
+            hairline_below(row)
+            row.add_widget(text_label(label_text, size=14, color=TEXT))
+            val_lbl = text_label(value_text, size=13, color=value_color, halign="right")
+            val_lbl.size_hint_x = None
+            val_lbl.width = dp(120)
             row.add_widget(val_lbl)
             if on_press:
                 row.bind(on_release=lambda *_: on_press())
             return row
 
         has_key = bool(self.settings.get("api_key", "").strip())
-        settings_card.add_widget(setting_row(
-            "Cle API (analyse IA)", "Connectee" if has_key else "Non configuree",
+        settings_box.add_widget(setting_row(
+            "Clé API (analyse IA)", "Connectée" if has_key else "Non configurée",
             STATUS_COLORS["now"] if has_key else STATUS_COLORS["late"],
             on_press=self.show_settings_popup))
-        settings_card.add_widget(setting_row("Unite de prix", "EUR", TEXT_MUTED))
-        settings_card.add_widget(setting_row(
-            "Exporter la cave", ">", ACCENT,
+        settings_box.add_widget(setting_row("Unité de prix", "€", TEXT_MUTED))
+        settings_box.add_widget(setting_row(
+            "Exporter la cave", "›", ACCENT,
             on_press=lambda: share_text("Exporter Ma Cave", export_cave_text(self.bottles))))
 
-        content.add_widget(settings_card)
+        content.add_widget(settings_box)
 
     # -- settings popup ---------------------------------------------
     def show_settings_popup(self):
+        """Popup de saisie / test de la cle API Gemini. v2 : refonte visuelle."""
         from kivy.uix.boxlayout import BoxLayout
-        from kivy.uix.label import Label
         from kivy.factory import Factory
 
-        box = BoxLayout(orientation="vertical", spacing=dp(10), padding=dp(14))
-        box.add_widget(Label(text="Cle API Gemini (gratuite)", size_hint_y=None, height=dp(24),
-                              color=TEXT_DARK))
+        box = BoxLayout(orientation="vertical", spacing=dp(12), padding=dp(16))
+        box.add_widget(text_label("Clé API Gemini (gratuite)", size=14, color=TEXT, height=24))
         key_input = Factory.StyledInput(text=self.settings.get("api_key", ""), password=True)
         box.add_widget(key_input)
-        info = Label(text="Obtenue gratuitement sur aistudio.google.com/apikey. Stockee sur ce telephone.",
-                     font_size=dp(11), color=TEXT_MUTED, size_hint_y=None, height=dp(50))
-        box.add_widget(info)
+        box.add_widget(text_label(
+            "Obtenue gratuitement sur aistudio.google.com/apikey. Stockée sur ce téléphone.",
+            size=12, color=TEXT_MUTED, wrap=True))
 
-        test_status = Label(text="", font_size=dp(12), color=TEXT_DARK, size_hint_y=None, height=dp(30))
+        test_status = text_label("", size=12, color=TEXT, height=32)
         box.add_widget(test_status)
 
-        btn_row = BoxLayout(size_hint_y=None, height=dp(46), spacing=dp(8))
-        test_btn = Factory.PrimaryButton(text="Tester la cle")
+        btn_row = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        test_btn = Factory.GhostButton(text="Tester la clé", height=dp(48))
         save_btn = Factory.PrimaryButton(text="Enregistrer")
         btn_row.add_widget(test_btn)
         btn_row.add_widget(save_btn)
         box.add_widget(btn_row)
 
-        popup = Popup(title="Parametres", content=box, size_hint=(0.9, 0.55))
+        popup = styled_popup("Paramètres", box, (0.9, 0.55))
 
         def do_test(*_):
             key = key_input.text.strip()
             if not key:
-                test_status.text = "Entrez d'abord une cle."
+                test_status.text = "Entrez d'abord une clé"
                 return
-            test_status.text = "Test en cours..."
+            test_status.color = TEXT
+            test_status.text = "Test en cours"
 
             def on_success():
-                test_status.text = "Cle valide, connexion OK."
+                test_status.text = "Clé valide, connexion OK"
                 test_status.color = STATUS_COLORS["now"]
 
             def on_error(msg):
@@ -1886,6 +1851,13 @@ class WineApp(App):
         popup.open()
 
 
+def styled_popup(title, content, size_hint):
+    """Popup aux couleurs de l'app. v2 : creation."""
+    return Popup(title=title, content=content, size_hint=size_hint, title_color=TEXT,
+                 title_size=dp(16), separator_color=LINE, background='',
+                 background_color=SURFACE)
+
+
 if __name__ == "__main__":
-    Window.clearcolor = CREAM_ALT
+    Window.clearcolor = BG
     WineApp().run()

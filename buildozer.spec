@@ -4,9 +4,9 @@ package.name = macave
 package.domain = org.yannick
 
 source.dir = .
-source.include_exts = py,png,jpg,kv,atlas,json
+source.include_exts = py,png,jpg,kv,atlas,json,ttf
 
-version = 0.1
+version = 0.2
 requirements = python3,kivy,certifi
 
 orientation = portrait
